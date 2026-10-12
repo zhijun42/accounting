@@ -14,7 +14,16 @@ from .ingest import insert
 from .operations import update_bill_fields
 
 
-KINDS = {"pending", "expense", "income", "refund", "reimbursement", "internal_transfer", "debt_repayment", "investment"}
+KINDS = {
+    "pending",
+    "expense",
+    "income",
+    "refund",
+    "reimbursement",
+    "internal_transfer",
+    "debt_repayment",
+    "investment",
+}
 PROVIDERS = {"alipay", "wechat", "meituan", "icbc", "manual"}
 
 # A decision can leave every bill field unchanged, so edits alone do not prove an AI review.
@@ -59,20 +68,32 @@ def text(value, maximum, label, nullable=False):
 
 
 def category_rows(connection):
-    return [dict(row) for row in connection.execute("""
+    return [
+        dict(row)
+        for row in connection.execute("""
         SELECT c.*, p.name parent_name FROM categories c
         LEFT JOIN categories p ON p.id = c.parent_id
         WHERE c.is_active = 1 ORDER BY c.sort_order, c.name
-    """)]
+    """)
+    ]
 
 
 def filters(parameters):
     start = parameters.get("start", "2026-04-01")
     end = parameters.get("end", "2026-09-30")
-    if not start or not end or not Database.valid_usage_date(start) or not Database.valid_usage_date(end) or start > end:
+    if (
+        not start
+        or not end
+        or not Database.valid_usage_date(start)
+        or not Database.valid_usage_date(end)
+        or start > end
+    ):
         raise APIError(400, "请选择有效的起止日期")
-    clauses = ["d.deleted_at IS NULL", "d.id NOT IN (SELECT bill_id FROM hidden_bills)",
-               "date(d.paid_at,'+8 hours') BETWEEN ? AND ?"]
+    clauses = [
+        "d.deleted_at IS NULL",
+        "d.id NOT IN (SELECT bill_id FROM hidden_bills)",
+        "date(d.paid_at,'+8 hours') BETWEEN ? AND ?",
+    ]
     values = [start, end]
     provider = parameters.get("provider", "all")
     if provider != "all":
@@ -98,7 +119,10 @@ def filters(parameters):
         raise APIError(400, "搜索内容过长")
     if query:
         escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        clauses.append("(d.description LIKE ? ESCAPE '\\' OR d.counterparty LIKE ? ESCAPE '\\' OR d.transaction_id LIKE ? ESCAPE '\\')")
+        clauses.append(
+            "(d.description LIKE ? ESCAPE '\\' OR d.counterparty LIKE ? ESCAPE '\\' "
+            "OR d.transaction_id LIKE ? ESCAPE '\\')"
+        )
         values.extend(["%" + escaped + "%"] * 3)
     return clauses, values
 
@@ -106,7 +130,10 @@ def filters(parameters):
 def list_bills(connection, parameters):
     clauses, values = filters(parameters)
     base = " AND ".join(clauses)
-    summary = dict(connection.execute(REVIEWED_BILLS + f"""
+    summary = dict(
+        connection.execute(
+            REVIEWED_BILLS
+            + f"""
         SELECT COUNT(*) total,
             COALESCE(SUM(review_status = 'pending'),0) pending,
             COALESCE(SUM(review_status = 'pending' AND ai_reviewed = 1),0) ai_reviewed_pending,
@@ -114,7 +141,10 @@ def list_bills(connection, parameters):
             COALESCE(SUM(review_status != 'pending'),0) confirmed,
             COALESCE(SUM(category_id IS NOT NULL),0) categorized
         FROM reviewed_bills d WHERE {base}
-    """, values).fetchone())
+    """,
+            values,
+        ).fetchone()
+    )
     status = parameters.get("status", "all")
     if status == "pending":
         clauses.append("d.review_status = 'pending'")
@@ -131,73 +161,126 @@ def list_bills(connection, parameters):
     except ValueError as error:
         raise APIError(400, "页码不合法") from error
     where = " AND ".join(clauses)
-    total = connection.execute(REVIEWED_BILLS + f"SELECT COUNT(*) FROM reviewed_bills d WHERE {where}", values).fetchone()[0]
-    rows = connection.execute(REVIEWED_BILLS + f"""
+    total = connection.execute(
+        REVIEWED_BILLS + f"SELECT COUNT(*) FROM reviewed_bills d WHERE {where}", values
+    ).fetchone()[0]
+    rows = connection.execute(
+        REVIEWED_BILLS
+        + f"""
         SELECT d.*, c.name category_name, p.name parent_category_name
         FROM reviewed_bills d LEFT JOIN categories c ON c.id = d.category_id
         LEFT JOIN categories p ON p.id = c.parent_id
         WHERE {where} ORDER BY d.paid_at DESC, d.id DESC LIMIT 50 OFFSET ?
-    """, [*values, (page - 1) * 50]).fetchall()
-    return {"items": [bill_json(row) for row in rows], "total": total, "page": page,
-            "page_size": 50, "summary": summary}
+    """,
+        [*values, (page - 1) * 50],
+    ).fetchall()
+    return {
+        "items": [bill_json(row) for row in rows],
+        "total": total,
+        "page": page,
+        "page_size": 50,
+        "summary": summary,
+    }
 
 
 def history_rows(connection, bill_id=None):
-    where, values = ("u.entity_table = 'bills' AND u.entity_id = ?", [bill_id]) if bill_id else ("b.actor_type != 'importer'", [])
+    where, values = (
+        ("u.entity_table = 'bills' AND u.entity_id = ?", [bill_id])
+        if bill_id
+        else ("b.actor_type != 'importer'", [])
+    )
     if bill_id is None:
         where += """ AND NOT (
             (u.entity_table = 'bills' AND u.entity_id IN (SELECT bill_id FROM hidden_bills))
             OR (u.entity_table IN ('review_items','bill_sources') AND
-                COALESCE(json_extract(u.after_json, '$.bill_id'), json_extract(u.before_json, '$.bill_id'), '')
+                COALESCE(json_extract(u.after_json, '$.bill_id'),
+                    json_extract(u.before_json, '$.bill_id'), '')
                 IN (SELECT bill_id FROM hidden_bills))
         )"""
-    rows = connection.execute(REVIEWED_BILLS + f"""
+    rows = connection.execute(
+        REVIEWED_BILLS
+        + f"""
         SELECT u.*, b.actor_type, b.actor_label FROM updates u
         JOIN change_batches b ON b.id = u.batch_id
         WHERE {where} ORDER BY u.id DESC LIMIT 100
-    """, values).fetchall()
+    """,
+        values,
+    ).fetchall()
     result = []
     for row in rows:
         item = dict(row)
         for field in ("before_json", "after_json", "evidence_json"):
-            item[field.removesuffix("_json")] = json.loads(item.pop(field)) if item[field] is not None else None
+            item[field.removesuffix("_json")] = (
+                json.loads(item.pop(field)) if item[field] is not None else None
+            )
         result.append(item)
     return result
 
 
 def bill_detail(connection, bill_id, include_hidden=False):
     visibility = "" if include_hidden else " AND id NOT IN (SELECT bill_id FROM hidden_bills)"
-    row = connection.execute(REVIEWED_BILLS + "SELECT * FROM reviewed_bills WHERE id = ? AND deleted_at IS NULL" + visibility, (bill_id,)).fetchone()
+    row = connection.execute(
+        REVIEWED_BILLS
+        + "SELECT * FROM reviewed_bills WHERE id = ? AND deleted_at IS NULL"
+        + visibility,
+        (bill_id,),
+    ).fetchone()
     if row is None:
         raise APIError(404, "找不到这笔记录")
     sources = []
-    for source in connection.execute("""
+    for source in connection.execute(
+        """
         SELECT r.*, a.provider, s.role, s.is_primary FROM bill_sources s
         JOIN raw_records r ON r.id = s.raw_record_id
         JOIN accounts a ON a.id = r.account_id WHERE s.bill_id = ?
         ORDER BY s.is_primary DESC, r.created_at
-    """, (bill_id,)):
+    """,
+        (bill_id,),
+    ):
         item = dict(source)
         item["payload"] = json.loads(item.pop("raw_payload_json"))
         item["locator"] = json.loads(item.pop("source_locator_json"))
         sources.append(item)
-    return {"bill": bill_json(row), "sources": sources,
-            "history": history_rows(connection, bill_id),
-            "review_items": [dict(r) for r in connection.execute(
-                "SELECT * FROM review_items WHERE bill_id = ? AND status = 'open'", (bill_id,))]}
+    return {
+        "bill": bill_json(row),
+        "sources": sources,
+        "history": history_rows(connection, bill_id),
+        "review_items": [
+            dict(r)
+            for r in connection.execute(
+                "SELECT * FROM review_items WHERE bill_id = ? AND status = 'open'", (bill_id,)
+            )
+        ],
+    }
 
 
 def update_bill(db, bill_id, payload):
-    allowed = {"revision", "kind", "direction", "payment_status", "category_id", "personal_base_cents",
-               "usage_date", "notes", "inclusion_status", "exclusion_reason", "description", "confirm"}
+    allowed = {
+        "revision",
+        "kind",
+        "direction",
+        "payment_status",
+        "category_id",
+        "personal_base_cents",
+        "usage_date",
+        "notes",
+        "inclusion_status",
+        "exclusion_reason",
+        "description",
+        "confirm",
+    }
     if set(payload) - allowed:
         raise APIError(400, "包含不支持的修改字段")
     revision = integer(payload.get("revision"), 1, 2**53 - 1, "记录版本")
     confirm = payload.get("confirm", False)
     if type(confirm) is not bool:
         raise APIError(400, "确认标记不合法")
-    with db.batch("user", "local-review-ui", "在本地界面核对账单", [{"bill_id": bill_id}] ) as batch_id:
-        old = db.connection.execute("SELECT * FROM bills WHERE id = ? AND deleted_at IS NULL", (bill_id,)).fetchone()
+    with db.batch(
+        "user", "local-review-ui", "在本地界面核对账单", [{"bill_id": bill_id}]
+    ) as batch_id:
+        old = db.connection.execute(
+            "SELECT * FROM bills WHERE id = ? AND deleted_at IS NULL", (bill_id,)
+        ).fetchone()
         if old is None:
             raise APIError(404, "找不到这笔记录")
         if old["revision"] != revision:
@@ -209,16 +292,26 @@ def update_bill(db, bill_id, payload):
                 raise APIError(400, "请填写消费标题")
         if values["kind"] not in KINDS or values["direction"] not in {"outflow", "inflow", "none"}:
             raise APIError(400, "资金性质或方向不合法")
-        if values["payment_status"] not in {"settled", "pending", "voided"} or values["inclusion_status"] not in {"included", "excluded"}:
+        if values["payment_status"] not in {"settled", "pending", "voided"} or values[
+            "inclusion_status"
+        ] not in {"included", "excluded"}:
             raise APIError(400, "支付或统计状态不合法")
-        for field, maximum in (("notes", 2000), ("exclusion_reason", 500), ("category_id", 100), ("usage_date", 10)):
+        for field, maximum in (
+            ("notes", 2000),
+            ("exclusion_reason", 500),
+            ("category_id", 100),
+            ("usage_date", 10),
+        ):
             values[field] = text(values[field], maximum, field, nullable=True)
         if not Database.valid_usage_date(values["usage_date"]):
             raise APIError(400, "使用日期不是有效的日历日期")
         if values["kind"] == "expense":
             if values["personal_base_cents"] is not None:
                 integer(values["personal_base_cents"], 0, old["amount_cents"], "本人承担金额")
-        elif any(values[field] is not None for field in ("category_id", "personal_base_cents", "usage_date")):
+        elif any(
+            values[field] is not None
+            for field in ("category_id", "personal_base_cents", "usage_date")
+        ):
             raise APIError(400, "非消费记录不填写消费分类、本人承担金额或使用日期")
         if values["inclusion_status"] == "included":
             values["exclusion_reason"] = None
@@ -226,25 +319,42 @@ def update_bill(db, bill_id, payload):
             raise APIError(400, "排除记录时请填写原因")
         if confirm and values["kind"] == "pending":
             raise APIError(400, "确认前请先选择资金性质")
-        review_status = "user_confirmed" if confirm or old["review_status"] != "pending" else "pending"
+        review_status = (
+            "user_confirmed" if confirm or old["review_status"] != "pending" else "pending"
+        )
         if values["kind"] == "pending":
             review_status = "pending"
-        if review_status != "pending" and values["kind"] == "expense" and (
-            not values["category_id"] or values["personal_base_cents"] is None or values["direction"] != "outflow"
+        if (
+            review_status != "pending"
+            and values["kind"] == "expense"
+            and (
+                not values["category_id"]
+                or values["personal_base_cents"] is None
+                or values["direction"] != "outflow"
+            )
         ):
             raise APIError(400, "确认消费前请填写分类、本人承担金额，并将方向设为支出")
-        values.update(review_status=review_status, classification_locked=int(review_status == "user_confirmed"))
+        values.update(
+            review_status=review_status,
+            classification_locked=int(review_status == "user_confirmed"),
+        )
         changed = {key: value for key, value in values.items() if value != old[key]}
         if changed:
-            db.explain("本人在界面确认账单" if confirm else "本人在界面修改账单",
-                       [{"bill_id": bill_id, "previous_revision": revision, "fields": sorted(changed)}])
+            db.explain(
+                "本人在界面确认账单" if confirm else "本人在界面修改账单",
+                [{"bill_id": bill_id, "previous_revision": revision, "fields": sorted(changed)}],
+            )
             update_bill_fields(db, bill_id, revision, changed)
         if confirm:
-            db.connection.execute("""
+            db.connection.execute(
+                """
                 UPDATE review_items SET status = 'resolved', resolved_batch_id = ?, updated_at = ?,
                     revision = revision + 1
-                WHERE bill_id = ? AND status = 'open' AND topic IN ('nature','category','personal_share')
-            """, (batch_id, now(), bill_id))
+                WHERE bill_id = ? AND status = 'open'
+                    AND topic IN ('nature','category','personal_share')
+            """,
+                (batch_id, now(), bill_id),
+            )
     # The editor needs a successful response before refreshing a bill that has just become hidden.
     return bill_detail(db.connection, bill_id, include_hidden=True)
 
@@ -257,13 +367,28 @@ def create_category(db, payload):
     if not name:
         raise APIError(400, "请填写分类名称")
     identifier, timestamp = str(uuid4()), now()
-    with db.batch("user", "local-review-ui", "本人添加消费分类", [{"name": name, "parent_id": parent_id}]):
-        if parent_id and not db.connection.execute(
-            "SELECT 1 FROM categories WHERE id = ? AND parent_id IS NULL AND is_active = 1", (parent_id,)
-        ).fetchone():
+    with db.batch(
+        "user", "local-review-ui", "本人添加消费分类", [{"name": name, "parent_id": parent_id}]
+    ):
+        if (
+            parent_id
+            and not db.connection.execute(
+                "SELECT 1 FROM categories WHERE id = ? AND parent_id IS NULL AND is_active = 1",
+                (parent_id,),
+            ).fetchone()
+        ):
             raise APIError(400, "请选择有效的大类")
-        insert(db.connection, "categories", {"id": identifier, "parent_id": parent_id, "name": name,
-                                             "created_at": timestamp, "updated_at": timestamp})
+        insert(
+            db.connection,
+            "categories",
+            {
+                "id": identifier,
+                "parent_id": parent_id,
+                "name": name,
+                "created_at": timestamp,
+                "updated_at": timestamp,
+            },
+        )
     return {"id": identifier, "categories": category_rows(db.connection)}
 
 
@@ -294,7 +419,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+            "img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'self'",
+        )
         self.end_headers()
         self.wfile.write(body)
 
@@ -304,7 +434,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Host") not in self.server.allowed_hosts:
                 raise APIError(403, "仅允许本机访问")
             origin = self.headers.get("Origin")
-            if origin is not None and origin not in {"http://" + host for host in self.server.allowed_hosts}:
+            if origin is not None and origin not in {
+                "http://" + host for host in self.server.allowed_hosts
+            }:
                 raise APIError(403, "拒绝跨站请求")
             if self.headers.get("Sec-Fetch-Site") == "cross-site":
                 raise APIError(403, "拒绝跨站请求")
@@ -325,10 +457,18 @@ class Handler(BaseHTTPRequestHandler):
                         raise APIError(404, "静态资源不存在")
                 return self.respond(200, asset.read_bytes(), mime + "; charset=utf-8")
             if not write and path == "/api/session":
-                return self.respond(200, {"csrf_token": self.server.csrf_token, "database": self.server.database_path.name})
+                return self.respond(
+                    200,
+                    {
+                        "csrf_token": self.server.csrf_token,
+                        "database": self.server.database_path.name,
+                    },
+                )
             payload = None
             if write:
-                if not secrets.compare_digest(self.headers.get("X-Accounting-CSRF", ""), self.server.csrf_token):
+                if not secrets.compare_digest(
+                    self.headers.get("X-Accounting-CSRF", ""), self.server.csrf_token
+                ):
                     raise APIError(403, "安全校验失效，请刷新页面")
                 if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                     raise APIError(415, "只接受 JSON 请求")
@@ -342,7 +482,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(payload, dict):
                     raise APIError(400, "请求必须是 JSON 对象")
             db = Database(self.server.database_path, readonly=not write)
-            parameters = {key: values[-1] for key, values in parse_qs(urlsplit(self.path).query, max_num_fields=20).items()}
+            parameters = {
+                key: values[-1]
+                for key, values in parse_qs(urlsplit(self.path).query, max_num_fields=20).items()
+            }
             if not write and path == "/api/bills":
                 result = list_bills(db.connection, parameters)
             elif not write and path == "/api/categories":
@@ -351,7 +494,11 @@ class Handler(BaseHTTPRequestHandler):
                 result = {"items": history_rows(db.connection)}
             elif path.startswith("/api/bills/") and "/" not in path.removeprefix("/api/bills/"):
                 bill_id = path.removeprefix("/api/bills/")
-                result = update_bill(db, bill_id, payload) if write else bill_detail(db.connection, bill_id)
+                result = (
+                    update_bill(db, bill_id, payload)
+                    if write
+                    else bill_detail(db.connection, bill_id)
+                )
             elif write and path == "/api/categories":
                 result = create_category(db, payload)
             else:
@@ -360,7 +507,15 @@ class Handler(BaseHTTPRequestHandler):
         except APIError as error:
             self.respond(error.status, {"error": str(error)})
         except sqlite3.IntegrityError:
-            self.respond(422, {"error": "修改不符合数据库约束：请检查分类是否重复或为“其他”、资金方向，以及已有退款或垫付关联"})
+            self.respond(
+                422,
+                {
+                    "error": (
+                        "修改不符合数据库约束：请检查分类是否重复或为“其他”、"
+                        "资金方向，以及已有退款或垫付关联"
+                    )
+                },
+            )
         except (ValueError, TypeError):
             self.respond(400, {"error": "请求参数不合法"})
         except (sqlite3.Error, OSError, RuntimeError):

@@ -47,7 +47,7 @@
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python3 -m pip install -e .
+python3 -m pip install -e '.[dev]'
 make install-ui
 make test
 make import INPUT_DIR=. DATABASE=data/accounting.sqlite3
@@ -77,7 +77,9 @@ make serve DATABASE=data/accounting.sqlite3 PORT=8765
 
 服务仅绑定 `127.0.0.1`，校验 Host、Origin 和写入令牌，禁止跨站访问；静态资源没有 CDN 或第三方脚本，响应不缓存。它不是多用户生产服务器，也没有加密本地数据库：同机用户或进程的文件权限仍需由操作系统管理，不应通过端口转发或隧道公开服务。
 
-`make test` 依次执行 TypeScript 严格类型检查、前端生产构建、Python 测试与前端测试。也可单独运行 `make check-ui`、`make build-ui`、`make test-python`、`make test-ui`；HTTP 静态资源测试需要先完成前端构建。浏览器保存流程应在数据库副本或虚构数据上测试，不能用真实账单做试写。
+`make test` 依次执行 Python 格式及行宽检查、TypeScript 严格类型检查、前端生产构建、Python 测试与前端测试。也可单独运行 `make check-ui`、`make build-ui`、`make test-python`、`make test-ui`；HTTP 静态资源测试需要先完成前端构建。浏览器保存流程应在数据库副本或虚构数据上测试，不能用真实账单做试写。
+
+Python 源码与测试统一使用 Ruff，版本固定在开发依赖中，行宽为 100。激活 `.venv` 并安装 `.[dev]` 后，运行 `make format-python` 进行格式化，运行 `make check-format-python` 只检查、不改文件。格式化器无法自动拆分的超长字符串等会让行宽检查失败，需要手动换行；不能用忽略标记绕过限制。运行应用本身不需要安装开发依赖。
 
 ## AI Agent 的本地核对工具
 

@@ -16,7 +16,14 @@ def json_text(value):
 
 
 class Database:
-    audited_tables = ("accounts", "categories", "bills", "bill_sources", "bill_relations", "review_items")
+    audited_tables = (
+        "accounts",
+        "categories",
+        "bills",
+        "bill_sources",
+        "bill_relations",
+        "review_items",
+    )
 
     def __init__(self, path, readonly=False):
         self.context = {}
@@ -33,8 +40,10 @@ class Database:
         if self.connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
             raise RuntimeError("Foreign key enforcement is unavailable")
         for name, key in (
-            ("audit_batch_id", "batch_id"), ("audit_reason", "reason"),
-            ("audit_evidence_json", "evidence"), ("audit_actor_type", "actor_type"),
+            ("audit_batch_id", "batch_id"),
+            ("audit_reason", "reason"),
+            ("audit_evidence_json", "evidence"),
+            ("audit_actor_type", "actor_type"),
         ):
             self.connection.create_function(name, 0, lambda key=key: self.context.get(key))
         self.connection.create_function("valid_usage_date", 1, self.valid_usage_date)
@@ -88,7 +97,8 @@ class Database:
             if table == "bills":
                 fields.append(f"""'category_path', (SELECT CASE WHEN p.id IS NULL THEN c.name
                     ELSE p.name || '/' || c.name END FROM categories c
-                    LEFT JOIN categories p ON p.id = c.parent_id WHERE c.id = {prefix}.category_id)""")
+                    LEFT JOIN categories p ON p.id = c.parent_id
+                    WHERE c.id = {prefix}.category_id)""")
             snapshots[prefix] = "json_object(" + ", ".join(fields) + ")"
         for operation in ("INSERT", "UPDATE", "DELETE"):
             condition = f" WHEN {changed}" if operation == "UPDATE" else ""
@@ -139,18 +149,22 @@ class Database:
             self.connection.execute(f"""
                 CREATE TRIGGER category_tree_{operation} BEFORE {operation} ON categories
                 WHEN NEW.parent_id IS NOT NULL AND (
-                    NOT EXISTS(SELECT 1 FROM categories WHERE id = NEW.parent_id AND parent_id IS NULL)
+                    NOT EXISTS(SELECT 1 FROM categories
+                        WHERE id = NEW.parent_id AND parent_id IS NULL)
                     OR EXISTS(SELECT 1 FROM categories WHERE parent_id = NEW.id))
                 BEGIN SELECT RAISE(ABORT, 'category tree must have at most two levels'); END""")
             self.connection.execute(f"""
                 CREATE TRIGGER bill_dates_{operation} BEFORE {operation} ON bills
                 WHEN NOT valid_usage_date(NEW.usage_date) OR NOT valid_utc_time(NEW.paid_at)
                 BEGIN SELECT RAISE(ABORT, 'invalid bill date'); END""")
-            active_condition = "" if operation == "INSERT" else " AND NEW.category_id IS NOT OLD.category_id"
+            active_condition = (
+                "" if operation == "INSERT" else " AND NEW.category_id IS NOT OLD.category_id"
+            )
             self.connection.execute(f"""
                 CREATE TRIGGER bill_category_{operation} BEFORE {operation} ON bills
                 WHEN NEW.category_id IS NOT NULL{active_condition}
-                    AND NOT EXISTS(SELECT 1 FROM categories WHERE id = NEW.category_id AND is_active = 1)
+                    AND NOT EXISTS(SELECT 1 FROM categories
+                        WHERE id = NEW.category_id AND is_active = 1)
                 BEGIN SELECT RAISE(ABORT, 'category is inactive or missing'); END""")
             self.connection.execute(f"""
                 CREATE TRIGGER source_identity_{operation} BEFORE {operation} ON bill_sources
@@ -177,12 +191,19 @@ class Database:
                 OR NEW.classification_locked IS NOT OLD.classification_locked)
             BEGIN SELECT RAISE(ABORT, 'human classification is locked'); END""")
         for operation in ("INSERT", "UPDATE"):
-            change = "NEW.usage_date IS NOT NULL" if operation == "INSERT" else "NEW.usage_date IS NOT OLD.usage_date"
+            change = (
+                "NEW.usage_date IS NOT NULL"
+                if operation == "INSERT"
+                else "NEW.usage_date IS NOT OLD.usage_date"
+            )
             self.connection.execute(f"""
                 CREATE TRIGGER protect_usage_{operation} BEFORE {operation} ON bills
                 WHEN audit_actor_type() != 'user' AND ({change})
                 BEGIN SELECT RAISE(ABORT, 'usage date is user supplied'); END""")
-        for table, operations in (("bill_relations", ("INSERT","UPDATE","DELETE")), ("bills", ("UPDATE",))):
+        for table, operations in (
+            ("bill_relations", ("INSERT", "UPDATE", "DELETE")),
+            ("bills", ("UPDATE",)),
+        ):
             for operation in operations:
                 self.connection.execute(f"""
                     CREATE TRIGGER relations_valid_{table}_{operation} AFTER {operation} ON {table}
@@ -197,10 +218,16 @@ class Database:
         self.connection.execute("BEGIN IMMEDIATE")
         try:
             self.connection.execute(
-                "INSERT INTO change_batches(id,actor_type,actor_label,reason,created_at) VALUES(?,?,?,?,?)",
-                (identifier,actor_type,actor_label,reason,now()))
-            self.context = {"batch_id":identifier,"actor_type":actor_type,"reason":reason,
-                            "evidence":json_text(evidence or [])}
+                "INSERT INTO change_batches(id,actor_type,actor_label,reason,created_at) "
+                "VALUES(?,?,?,?,?)",
+                (identifier, actor_type, actor_label, reason, now()),
+            )
+            self.context = {
+                "batch_id": identifier,
+                "actor_type": actor_type,
+                "reason": reason,
+                "evidence": json_text(evidence or []),
+            }
             yield identifier
             self.validate()
             self.connection.commit()
@@ -221,7 +248,8 @@ class Database:
         if self.connection.execute("SELECT 1 FROM invalid_bill_relations LIMIT 1").fetchone():
             raise RuntimeError("Invalid bill relation")
         if self.connection.execute("""
-            SELECT b.id FROM bills b LEFT JOIN bill_sources s ON s.bill_id = b.id AND s.is_primary = 1
+            SELECT b.id FROM bills b LEFT JOIN bill_sources s
+                ON s.bill_id = b.id AND s.is_primary = 1
             WHERE b.entry_origin = 'imported' AND b.deleted_at IS NULL AND s.id IS NULL LIMIT 1
         """).fetchone():
             raise RuntimeError("Imported bill has no primary source")

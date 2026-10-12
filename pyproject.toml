@@ -9,6 +9,9 @@ description = "Local statement import and auditable personal accounting"
 requires-python = ">=3.11"
 dependencies = ["openpyxl>=3.1,<4", "pdfplumber>=0.11,<1"]
 
+[project.optional-dependencies]
+dev = ["ruff==0.17.0"]
+
 [project.scripts]
 accounting = "accounting.__main__:main"
 
@@ -17,3 +20,12 @@ packages = ["accounting"]
 
 [tool.setuptools.package-data]
 accounting = ["schema.sql", "static/dist/*.html", "static/dist/assets/*.css", "static/dist/assets/*.js"]
+
+[tool.ruff]
+required-version = "==0.17.0"
+line-length = 100
+target-version = "py311"
+include = ["*.py", "*.pyi"]
+
+[tool.ruff.lint]
+select = ["E501"]
