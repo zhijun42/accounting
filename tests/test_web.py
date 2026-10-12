@@ -621,9 +621,12 @@ class ReviewTests(ReviewFixture):
             reopened.close()
 
     def test_draft_is_not_confirmation_and_noop_has_no_new_update(self):
-        draft = update_bill(self.db, self.bill_id, self.expense(confirm=False))
+        draft = update_bill(
+            self.db, self.bill_id, self.expense(confirm=False, personal_base_cents=None)
+        )
         self.assertEqual(draft["bill"]["review_status"], "pending")
         self.assertEqual(draft["bill"]["classification_locked"], 0)
+        self.assertIsNone(draft["bill"]["personal_base_cents"])
         self.assertTrue(draft["review_items"])
         count = self.db.connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0]
         result = update_bill(self.db, self.bill_id, {"revision": 2})
@@ -631,6 +634,45 @@ class ReviewTests(ReviewFixture):
         self.assertEqual(
             self.db.connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0], count
         )
+
+    def test_confirm_defaults_blank_share_to_full_amount_and_audits_it(self):
+        result = update_bill(self.db, self.bill_id, self.expense(personal_base_cents=None))
+        self.assertEqual(result["bill"]["review_status"], "user_confirmed")
+        self.assertEqual(result["bill"]["personal_base_cents"], 1200)
+        self.assertEqual(result["bill"]["classification_locked"], 1)
+        audit = result["history"][0]
+        self.assertIsNone(audit["before"]["personal_base_cents"])
+        self.assertEqual(audit["after"]["personal_base_cents"], 1200)
+        self.assertEqual(
+            self.db.connection.execute(
+                "SELECT personal_net_cents FROM personal_expenses WHERE id=?", (self.bill_id,)
+            ).fetchone()[0],
+            1200,
+        )
+
+    def test_confirm_defaults_omitted_share_without_requiring_an_extra_input(self):
+        payload = self.expense()
+        del payload["personal_base_cents"]
+        result = update_bill(self.db, self.bill_id, payload)
+        self.assertEqual(result["bill"]["personal_base_cents"], 1200)
+        self.assertEqual(result["bill"]["review_status"], "user_confirmed")
+
+    def test_confirm_preserves_a_previously_saved_partial_share(self):
+        update_bill(self.db, self.bill_id, self.expense(confirm=False, personal_base_cents=29))
+        result = update_bill(self.db, self.bill_id, {"revision": 2, "confirm": True})
+        self.assertEqual(result["bill"]["personal_base_cents"], 29)
+        self.assertEqual(result["bill"]["review_status"], "user_confirmed")
+
+    def test_confirm_preserves_explicit_zero_share(self):
+        result = update_bill(self.db, self.bill_id, self.expense(personal_base_cents=0))
+        self.assertEqual(result["bill"]["personal_base_cents"], 0)
+        self.assertEqual(result["bill"]["review_status"], "user_confirmed")
+
+    def test_clearing_share_on_a_confirmed_bill_restores_the_full_amount_default(self):
+        update_bill(self.db, self.bill_id, self.expense(personal_base_cents=29))
+        result = update_bill(self.db, self.bill_id, {"revision": 2, "personal_base_cents": None})
+        self.assertEqual(result["bill"]["personal_base_cents"], 1200)
+        self.assertEqual(result["bill"]["review_status"], "user_confirmed")
 
     def test_invalid_confirmation_rolls_back_batch_and_log(self):
         original = {
@@ -640,7 +682,7 @@ class ReviewTests(ReviewFixture):
         for payload in (
             {"revision": 1, "confirm": True},
             self.expense(category_id=None),
-            self.expense(personal_base_cents=None),
+            self.expense(direction="inflow", personal_base_cents=None),
         ):
             with self.subTest(payload=payload), self.assertRaises(APIError):
                 update_bill(self.db, self.bill_id, payload)

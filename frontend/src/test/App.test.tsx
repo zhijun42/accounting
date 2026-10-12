@@ -393,6 +393,152 @@ it("preserves scroll on refresh but resets it for changed filters and pages", as
   await screen.findByLabelText("消费标题");
   expect(scroller.scrollTop).toBe(0);
 });
+it("returns from refined searches to the original filters, page, selection and scroll", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.list).mockImplementation(async (filters) => ({
+    ...listFor(
+      filters.q
+        ? [{ ...bill, id: "search-result", description: "虚构搜索结果" }]
+        : [
+            bill,
+            { ...bill, id: "original-selection", description: "虚构原选中" },
+          ],
+    ),
+    page: filters.page,
+    total: filters.q ? 1 : 101,
+  }));
+  render(<App />);
+  await screen.findByLabelText("消费标题");
+  expect(screen.queryByRole("button", { name: /返回搜索前/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "AI已检查待核对" }));
+  await screen.findByLabelText("消费标题");
+  await user.selectOptions(screen.getByLabelText("来源平台"), "wechat");
+  await screen.findByLabelText("消费标题");
+  await user.selectOptions(screen.getByLabelText("分类筛选"), "categorized");
+  await screen.findByLabelText("消费标题");
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  await screen.findByLabelText("消费标题");
+  await user.click(screen.getByRole("row", { name: /虚构原选中/ }));
+  await screen.findByLabelText("消费标题");
+  const scroller = screen.getByRole("region", { name: "滚动账单记录" });
+  scroller.scrollTop = 640;
+  fireEvent.scroll(scroller);
+  const search = screen.getByRole("textbox", {
+    name: "搜索商户、商品或交易号",
+  });
+  await user.type(search, "拓竹{Enter}");
+  await screen.findByRole("row", { name: /虚构搜索结果/ });
+  await screen.findByLabelText("消费标题");
+  expect(scroller.scrollTop).toBe(0);
+  await user.clear(search);
+  await user.type(search, "iCloud{Enter}");
+  await screen.findByLabelText("消费标题");
+  await user.click(screen.getByRole("button", { name: /返回搜索前/ }));
+  await screen.findByRole("row", { name: /虚构原选中/ });
+  await screen.findByLabelText("消费标题");
+  expect(api.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      status: "ai_reviewed_pending",
+      provider: "wechat",
+      category: "categorized",
+      q: "",
+      page: 2,
+    }),
+  );
+  expect(screen.getByRole("row", { name: /虚构原选中/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(search).toHaveValue("");
+  expect(screen.getByRole("spinbutton", { name: "跳转页码" })).toHaveValue(2);
+  expect(scroller.scrollTop).toBe(640);
+  expect(screen.queryByRole("button", { name: /返回搜索前/ })).toBeNull();
+  scroller.scrollTop = 900;
+  fireEvent.scroll(scroller);
+  await user.click(screen.getByRole("button", { name: /刷新/ }));
+  await screen.findByLabelText("消费标题");
+  expect(scroller.scrollTop).toBe(900);
+});
+it("guards unsaved changes both when searching and when returning", async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<App />);
+  await user.type(await screen.findByLabelText("消费标题"), "未保存");
+  const search = screen.getByRole("textbox", {
+    name: "搜索商户、商品或交易号",
+  });
+  await user.type(search, "拓竹{Enter}");
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(api.list).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button", { name: /返回搜索前/ })).toBeNull();
+  confirm.mockReturnValue(true);
+  await user.keyboard("{Enter}");
+  await screen.findByLabelText("消费标题");
+  await user.type(screen.getByLabelText("消费标题"), "新草稿");
+  confirm.mockReturnValue(false);
+  await user.click(screen.getByRole("button", { name: /返回搜索前/ }));
+  expect(api.list).toHaveBeenCalledTimes(2);
+  expect(search).toHaveValue("拓竹");
+  expect(screen.getByLabelText("消费标题")).toHaveValue(
+    bill.description + "新草稿",
+  );
+  confirm.mockReturnValue(true);
+  await user.click(screen.getByRole("button", { name: /返回搜索前/ }));
+  await screen.findByLabelText("消费标题");
+  expect(api.list).toHaveBeenCalledTimes(3);
+  expect(search).toHaveValue("");
+});
+it("keeps the search origin on failed return and restores it after retry", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByLabelText("消费标题");
+  const scroller = screen.getByRole("region", { name: "滚动账单记录" });
+  scroller.scrollTop = 480;
+  fireEvent.scroll(scroller);
+  await user.type(
+    screen.getByLabelText("搜索商户、商品或交易号"),
+    "拓竹{Enter}",
+  );
+  await screen.findByLabelText("消费标题");
+  vi.mocked(api.list).mockRejectedValueOnce(new Error("虚构连接失败"));
+  await user.click(screen.getByRole("button", { name: /返回搜索前/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("虚构连接失败");
+  await user.click(screen.getByRole("button", { name: /返回搜索前/ }));
+  await screen.findByLabelText("消费标题");
+  expect(scroller.scrollTop).toBe(480);
+  expect(screen.queryByRole("button", { name: /返回搜索前/ })).toBeNull();
+});
+it("clamps an unavailable original page without restoring the old page's scroll", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.list).mockImplementation(async (filters) => ({
+    ...listFor(),
+    page: filters.page,
+    total: 101,
+  }));
+  render(<App />);
+  await screen.findByLabelText("消费标题");
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  await screen.findByLabelText("消费标题");
+  const scroller = screen.getByRole("region", { name: "滚动账单记录" });
+  scroller.scrollTop = 640;
+  fireEvent.scroll(scroller);
+  await user.type(
+    screen.getByLabelText("搜索商户、商品或交易号"),
+    "拓竹{Enter}",
+  );
+  await screen.findByLabelText("消费标题");
+  vi.mocked(api.list).mockImplementation(async (filters) => ({
+    ...listFor(),
+    page: filters.page,
+  }));
+  await user.click(screen.getByRole("button", { name: /返回搜索前/ }));
+  await screen.findByLabelText("消费标题");
+  expect(api.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ page: 1, q: "" }),
+  );
+  expect(screen.getByRole("spinbutton", { name: "跳转页码" })).toHaveValue(1);
+  expect(scroller.scrollTop).toBe(0);
+});
 it("requires discard approval before changing filters or leaving a dirty bill", async () => {
   const user = userEvent.setup();
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);

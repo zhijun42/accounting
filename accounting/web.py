@@ -324,16 +324,15 @@ def update_bill(db, bill_id, payload):
         )
         if values["kind"] == "pending":
             review_status = "pending"
-        if (
-            review_status != "pending"
-            and values["kind"] == "expense"
-            and (
+        if review_status != "pending" and values["kind"] == "expense":
+            if (
                 not values["category_id"]
-                or values["personal_base_cents"] is None
                 or values["direction"] != "outflow"
-            )
-        ):
-            raise APIError(400, "确认消费前请填写分类、本人承担金额，并将方向设为支出")
+                or old["amount_cents"] <= 0
+            ):
+                raise APIError(400, "确认消费前请填写分类，并确保是金额大于零的支出")
+            if values["personal_base_cents"] is None:
+                values["personal_base_cents"] = old["amount_cents"]
         values.update(
             review_status=review_status,
             classification_locked=int(review_status == "user_confirmed"),

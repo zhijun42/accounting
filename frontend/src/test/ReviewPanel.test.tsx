@@ -144,6 +144,34 @@ it("clears consumption-only fields when confirming a refund", async () => {
     }),
   );
 });
+it("allows confirming with a blank share and explains the full amount default", async () => {
+  const user = userEvent.setup();
+  const input = props();
+  render(
+    <ReviewPanel
+      {...input}
+      detail={detailFor({
+        ...bill,
+        kind: "expense",
+        category_id: "climbing",
+        personal_base_cents: null,
+      })}
+    />,
+  );
+  const share = screen.getByLabelText("本人承担（元）");
+  expect(share).toHaveValue("");
+  expect(share).not.toBeRequired();
+  expect(share).toHaveAccessibleDescription(/确认时留空按整笔金额记录/);
+  await user.click(screen.getByRole("button", { name: "确认并下一笔 →" }));
+  expect(input.onSave).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "expense",
+      category_id: "climbing",
+      personal_base_cents: null,
+      confirm: true,
+    }),
+  );
+});
 it("does not infer direction or personal share from a kind selection", async () => {
   const user = userEvent.setup();
   const input = props();

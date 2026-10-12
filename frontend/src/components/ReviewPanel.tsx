@@ -333,7 +333,8 @@ export function ReviewPanel({
                   disabled={!expense}
                   value={draft.personal}
                   onChange={(event) => change("personal", event.target.value)}
-                  placeholder="未设置"
+                  placeholder={`选填，确认时默认 ${money(bill.amount_cents)}`}
+                  aria-describedby="personal-help"
                   autoComplete="off"
                 />
               </div>
@@ -343,6 +344,10 @@ export function ReviewPanel({
                 ? "使用日期由你填写。"
                 : `未填使用日期，默认支付日期：${bill.effective_usage_date}。`}{" "}
               不确定可以晚些补充；年卡暂不分摊。
+            </p>
+            <p id="personal-help" className="field-help">
+              本人承担金额选填，确认时留空按整笔金额记录；仅分摊或垫付时需要调整。
+              “保存修改”不代表确认；待核对记录需点“确认并下一笔”才会移入已确认。
             </p>
             <label htmlFor="edit-inclusion">消费统计范围</label>
             <select

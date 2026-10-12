@@ -23,6 +23,7 @@ function setup(overrides: Partial<ComponentProps<typeof BillList>> = {}) {
       saving={false}
       error=""
       onFilter={onFilter}
+      onSearch={vi.fn()}
       onSelect={vi.fn()}
       onRefresh={vi.fn()}
       {...overrides}

@@ -25,6 +25,9 @@ type Props = {
   saving: boolean;
   error: string;
   onFilter: (filters: Filters) => void;
+  onSearch: (query: string, scrollTop: number) => void;
+  onReturn?: (() => void) | undefined;
+  scrollRestore?: { top: number } | null;
   onSelect: (id: string) => void;
   onRefresh: () => void;
 };
@@ -37,6 +40,9 @@ export function BillList({
   saving,
   error,
   onFilter,
+  onSearch,
+  onReturn,
+  scrollRestore,
   onSelect,
   onRefresh,
 }: Props) {
@@ -53,6 +59,14 @@ export function BillList({
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = scrollPosition.current;
   }, [list]);
+  useLayoutEffect(() => {
+    if (!scrollRestore) return;
+    scrollPosition.current = scrollRestore.top;
+    if (scroller.current) scroller.current.scrollTop = scrollRestore.top;
+  }, [scrollRestore]);
+  useEffect(() => {
+    setSearch(filters.q);
+  }, [filters.q]);
   useEffect(() => {
     setPageInput(String(filters.page));
   }, [filterKey, filters.page, pages]);
@@ -73,16 +87,32 @@ export function BillList({
                 : "未能加载"}
           </span>
         </div>
-        <button className="quiet-button" disabled={saving} onClick={onRefresh}>
-          ↻ 刷新
-        </button>
+        <div>
+          {onReturn && (
+            <button
+              className="quiet-button"
+              disabled={loading || saving}
+              onClick={onReturn}
+            >
+              ← 返回搜索前
+            </button>
+          )}
+          <button
+            className="quiet-button"
+            disabled={saving}
+            onClick={onRefresh}
+          >
+            ↻ 刷新
+          </button>
+        </div>
       </div>
       <div className="toolbar">
         <form
           className="search-field"
           onSubmit={(event) => {
             event.preventDefault();
-            onFilter({ ...filters, q: search.trim(), page: 1 });
+            if (!loading && !saving)
+              onSearch(search.trim(), scrollPosition.current);
           }}
         >
           <span aria-hidden="true">⌕</span>
@@ -94,7 +124,7 @@ export function BillList({
             maxLength={200}
             disabled={saving}
           />
-          <button type="submit" aria-label="搜索" disabled={saving}>
+          <button type="submit" aria-label="搜索" disabled={loading || saving}>
             ↵
           </button>
         </form>

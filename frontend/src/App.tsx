@@ -25,6 +25,11 @@ const initialFilters: Filters = {
   q: "",
   page: 1,
 };
+type SearchOrigin = {
+  filters: Filters;
+  selected: string | null;
+  scrollTop: number;
+};
 const headings: Record<View, [string, string]> = {
   bills: ["账单核对", "按支付日期浏览 · 跨平台记录可能重复，核对后再统计"],
   categories: ["分类管理", "自定义大类与小类"],
@@ -50,6 +55,10 @@ export function App() {
     assign: boolean;
   } | null>(null);
   const [assigned, setAssigned] = useState<string | null>(null);
+  const [searchOrigin, setSearchOrigin] = useState<SearchOrigin | null>(null);
+  const [scrollRestore, setScrollRestore] = useState<{ top: number } | null>(
+    null,
+  );
   const sequence = useRef(0);
   const detailSequence = useRef(0);
   const busy = useRef(false);
@@ -81,7 +90,7 @@ export function App() {
           next = { ...next, page: pages };
           result = await api.list(next);
         }
-        if (request !== sequence.current) return;
+        if (request !== sequence.current) return null;
         setFilters(next);
         setList(result);
         const id =
@@ -92,15 +101,17 @@ export function App() {
             ? preserved
             : await api.detail(id)
           : null;
-        if (request !== sequence.current) return;
+        if (request !== sequence.current) return null;
         setDetail(selected);
         setAssigned(null);
         markClean();
+        return next;
       } catch (error) {
         if (request === sequence.current) {
           setError(errorMessage(error));
           setList(null);
         }
+        return null;
       } finally {
         if (request === sequence.current) setLoading(false);
       }
@@ -180,11 +191,38 @@ export function App() {
   }
   function changeFilters(next: Filters) {
     if (!discardAllowed()) return;
+    setScrollRestore(null);
     setFilters(next);
     void loadList(next, detail?.bill.id ?? null);
   }
+  function search(query: string, scrollTop: number) {
+    if (loading || !discardAllowed()) return;
+    setScrollRestore(null);
+    if (!searchOrigin && query !== filters.q) {
+      setSearchOrigin({
+        filters,
+        selected: detail?.bill.id ?? null,
+        scrollTop,
+      });
+    }
+    const next = { ...filters, q: query, page: 1 };
+    setFilters(next);
+    void loadList(next, detail?.bill.id ?? null);
+  }
+  async function returnFromSearch() {
+    if (!searchOrigin || loading || !discardAllowed()) return;
+    const origin = searchOrigin;
+    const restored = await loadList(origin.filters, origin.selected);
+    if (restored) {
+      setScrollRestore({
+        top: restored.page === origin.filters.page ? origin.scrollTop : 0,
+      });
+      setSearchOrigin(null);
+    }
+  }
   async function navigate(next: View, status: Status = filters.status) {
     if (!discardAllowed()) return;
+    setScrollRestore(null);
     ++sequence.current;
     ++detailSequence.current;
     setView(next);
@@ -327,6 +365,11 @@ export function App() {
                 saving={saving}
                 error={error}
                 onFilter={changeFilters}
+                onSearch={search}
+                onReturn={
+                  searchOrigin ? () => void returnFromSearch() : undefined
+                }
+                scrollRestore={scrollRestore}
                 onSelect={(id) => void select(id)}
                 onRefresh={() => {
                   if (discardAllowed()) {

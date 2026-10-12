@@ -175,7 +175,7 @@ erDiagram
 
 必要约束：
 
-1. 已确认的 expense 必须 `amount_cents > 0`、方向 outflow、分类非 NULL、`0 <= personal_base_cents <= amount_cents`。不确定份额时保持 pending，不能用 NULL 当作 0。
+1. 已确认的 expense 必须 `amount_cents > 0`、方向 outflow、分类非 NULL、`0 <= personal_base_cents <= amount_cents`。本人确认消费时，若承担金额未填写，应用按整笔金额填入并留审计；已有部分金额或零元保留。只保存草稿或执行 AI 检查时不补填。确有未解决的分摊问题时保持 pending，不能用 NULL 当作 0。
 2. 非 expense 的 category_id 和 personal_base_cents 为 NULL。refund、reimbursement、income 的方向为 inflow，debt_repayment 为 outflow；internal_transfer、investment 根据事件确定方向。
 3. `kind = pending` 不能标记为已确认。category_id 有值时必须引用有效存在的分类；新选择不得使用已停用分类，已有引用不失效。
 4. `inclusion_status = excluded` 必须有非空 exclusion_reason；included 时该字段为 NULL。
