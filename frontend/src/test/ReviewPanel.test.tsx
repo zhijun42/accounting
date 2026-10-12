@@ -63,7 +63,7 @@ it("saves user date, child category and integer share without confirming a draft
   const input = props();
   render(<ReviewPanel {...input} />);
   await user.selectOptions(screen.getByLabelText("资金性质"), "expense");
-  expect(screen.getByLabelText("本人承担（元）")).toHaveValue("12.00");
+  expect(screen.getByLabelText("本人承担（元）")).toHaveValue("");
   await user.selectOptions(screen.getByLabelText("消费大类"), "sport");
   await user.selectOptions(screen.getByLabelText("消费小类"), "climbing");
   await user.type(screen.getByLabelText("使用日期"), "2026-10-15");
@@ -131,6 +131,7 @@ it("clears consumption-only fields when confirming a refund", async () => {
     />,
   );
   await user.selectOptions(screen.getByLabelText("资金性质"), "refund");
+  await user.selectOptions(screen.getByLabelText("资金方向"), "inflow");
   await user.click(screen.getByRole("button", { name: "确认并下一笔 →" }));
   expect(input.onSave).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -141,6 +142,23 @@ it("clears consumption-only fields when confirming a refund", async () => {
       usage_date: null,
       confirm: true,
     }),
+  );
+});
+it("does not infer direction or personal share from a kind selection", async () => {
+  const user = userEvent.setup();
+  const input = props();
+  render(
+    <ReviewPanel
+      {...input}
+      detail={detailFor({ ...bill, direction: "inflow" })}
+    />,
+  );
+  await user.selectOptions(screen.getByLabelText("资金性质"), "expense");
+  expect(screen.getByLabelText("资金方向")).toHaveValue("inflow");
+  expect(screen.getByLabelText("本人承担（元）")).toHaveValue("");
+  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  expect(input.onSave).toHaveBeenCalledWith(
+    expect.objectContaining({ direction: "inflow", personal_base_cents: null }),
   );
 });
 it("blocks malformed money and disables all edits during a save", async () => {

@@ -11,6 +11,7 @@ import sqlite3
 
 from .database import Database, json_text, now
 from .ingest import insert
+from .operations import update_bill_fields
 
 
 KINDS = {"pending", "expense", "income", "refund", "reimbursement", "internal_transfer", "debt_repayment", "investment"}
@@ -20,17 +21,7 @@ PROVIDERS = {"alipay", "wechat", "meituan", "icbc", "manual"}
 REVIEWED_BILLS = """
     WITH hidden_bills AS (
         SELECT b.id AS bill_id FROM bills b
-        WHERE b.kind IN ('income','internal_transfer') OR (b.kind = 'pending' AND EXISTS (
-            SELECT 1 FROM bill_sources s JOIN raw_records r ON r.id = s.raw_record_id
-            JOIN accounts a ON a.id = r.account_id
-            WHERE s.bill_id = b.id AND s.is_primary = 1 AND (
-                (a.provider = 'alipay' AND r.original_category = '投资理财'
-                 AND r.direction = 'none' AND r.original_status = '交易成功'
-                 AND r.description GLOB '余额宝-[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]-收益发放')
-                OR (a.provider = 'alipay' AND r.original_category = '收入' AND r.direction = 'inflow')
-                OR (a.provider = 'icbc' AND r.direction = 'inflow' AND r.description IN ('利息','结息'))
-            )
-        ))
+        WHERE b.kind IN ('income','internal_transfer')
     ), ai_checks AS (
         SELECT DISTINCT json_extract(u.after_json, '$.bill_id') AS bill_id
         FROM updates u JOIN change_batches b ON b.id = u.batch_id
@@ -247,9 +238,7 @@ def update_bill(db, bill_id, payload):
         if changed:
             db.explain("本人在界面确认账单" if confirm else "本人在界面修改账单",
                        [{"bill_id": bill_id, "previous_revision": revision, "fields": sorted(changed)}])
-            assignments = ",".join(f"{key} = ?" for key in changed)
-            db.connection.execute(f"UPDATE bills SET {assignments}, updated_at = ?, revision = revision + 1 WHERE id = ?",
-                                  [*changed.values(), now(), bill_id])
+            update_bill_fields(db, bill_id, revision, changed)
         if confirm:
             db.connection.execute("""
                 UPDATE review_items SET status = 'resolved', resolved_batch_id = ?, updated_at = ?,

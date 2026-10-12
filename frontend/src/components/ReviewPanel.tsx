@@ -217,21 +217,7 @@ export function ReviewPanel({
                   value={draft.kind}
                   onChange={(event) => {
                     const kind = kindSchema.parse(event.target.value);
-                    setDraft((old) => ({
-                      ...old,
-                      kind,
-                      direction:
-                        kind === "expense" || kind === "debt_repayment"
-                          ? "outflow"
-                          : ["income", "refund", "reimbursement"].includes(kind)
-                            ? "inflow"
-                            : old.direction,
-                      personal:
-                        kind === "expense" && !old.personal
-                          ? (bill.amount_cents / 100).toFixed(2)
-                          : old.personal,
-                    }));
-                    onDirty();
+                    change("kind", kind);
                   }}
                 >
                   <Options

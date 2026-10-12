@@ -46,10 +46,10 @@ def ensure_account(db, record):
 
 
 def payment_status(record):
-    if record.provider in ("icbc","meituan"):
-        return "settled"
     settled = {"交易成功","支付成功","退款成功","已存入零钱","对方已收钱","已转账",
                "还款成功","提现已到账","充值完成","已全额退款"}
+    if record.status in {"交易关闭", "已关闭", "已取消"}:
+        return "voided"
     return "settled" if record.status in settled else "pending"
 
 

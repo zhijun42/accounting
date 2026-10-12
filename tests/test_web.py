@@ -145,7 +145,7 @@ class ReviewTests(ReviewFixture):
         self.assertEqual(self.db.connection.execute("SELECT COUNT(*) FROM bills").fetchone()[0], 3)
         self.assertGreater(len(history_rows(self.db.connection, self.bill_id)), 1)
 
-    def test_pending_source_proven_income_is_hidden_but_refunds_transfers_and_human_decisions_remain(self):
+    def test_pending_income_text_is_not_a_business_decision(self):
         first = fictional_statements()[0].records[0]
         records = [
             replace(first, transaction_id="fictional-yield", description="余额宝-2026.08.01-收益发放", direction="none", category="投资理财"),
@@ -170,13 +170,13 @@ class ReviewTests(ReviewFixture):
         result = list_bills(self.db.connection, {})
         visible = {row["id"] for row in result["items"]}
         for identifier in ("fictional-yield", "fictional-interest", "fictional-source-income"):
-            self.assertNotIn(ids[identifier], visible)
+            self.assertIn(ids[identifier], visible)
         for identifier in ("fictional-principal", "fictional-refund", "fictional-receipt", "fictional-human-decision", "fictional-deposit"):
             self.assertIn(ids[identifier], visible)
         self.assertIn(self.bill_id, visible)
-        self.assertEqual(result["total"], 7)
-        self.assertEqual(result["summary"]["pending"], 7)
-        self.assertEqual(list_bills(self.db.connection, {"q": "虚构改名的收益"})["total"], 0)
+        self.assertEqual(result["total"], 10)
+        self.assertEqual(result["summary"]["pending"], 10)
+        self.assertEqual(list_bills(self.db.connection, {"q": "虚构改名的收益"})["total"], 1)
         self.assertEqual(self.db.connection.total_changes, changes)
         self.assertEqual(self.db.connection.execute("SELECT kind FROM bills WHERE id=?", (hidden_id,)).fetchone()[0], "pending")
 
@@ -185,6 +185,9 @@ class ReviewTests(ReviewFixture):
         records = [replace(first, transaction_id=f"fictional-income-{index}", category="收入", direction="inflow")
                    for index in range(60)]
         import_statements(self.db, [finalize(Statement(Path("fictional-many-income.csv"), "fictional-many-income", "alipay", records))])
+        self.assertEqual(list_bills(self.db.connection, {})["total"], 62)
+        for row in self.db.connection.execute("SELECT id,revision FROM bill_details WHERE transaction_id LIKE 'fictional-income-%'").fetchall():
+            update_bill(self.db, row["id"], {"revision": row["revision"], "kind": "income"})
         result = list_bills(self.db.connection, {})
         self.assertEqual(result["total"], 2)
         self.assertEqual(len(result["items"]), 2)

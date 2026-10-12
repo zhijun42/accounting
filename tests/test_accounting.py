@@ -12,7 +12,7 @@ from accounting.database import Database, now
 from accounting.importers import (
     Record, Statement, bank_page_records, cents, finalize, identifier, parse_csv, utc_time,
 )
-from accounting.ingest import import_statements, insert
+from accounting.ingest import import_statements, insert, payment_status
 
 
 def sample_record(identifier="fake-event", status="支付成功"):
@@ -27,6 +27,13 @@ def statement(records, name="fictional.csv"):
 
 
 class ParsingTests(unittest.TestCase):
+    def test_status_normalization_requires_an_explicit_source_status(self):
+        for provider in ("alipay", "wechat", "meituan", "icbc"):
+            with self.subTest(provider=provider):
+                self.assertEqual(payment_status(replace(sample_record(), provider=provider, status=None)), "pending")
+                self.assertEqual(payment_status(replace(sample_record(), provider=provider, status="交易成功")), "settled")
+                self.assertEqual(payment_status(replace(sample_record(), provider=provider, status="已关闭")), "voided")
+
     def test_money_uses_exact_cents(self):
         self.assertEqual(cents("¥1,234.56"),123456)
         self.assertEqual(cents(Decimal("7.30")),730)
