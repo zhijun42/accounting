@@ -364,6 +364,7 @@ h2 {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overflow-anchor: none;
 }
 .table-scroll,
 .detail-panel {
@@ -535,6 +536,8 @@ td:last-child {
 }
 .pagination {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: space-between;
   align-items: center;
   padding: 12px 18px;
@@ -545,7 +548,29 @@ td:last-child {
 .pagination > div {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
+}
+.page-jump {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.page-jump input {
+  appearance: textfield;
+  width: 52px;
+  height: 25px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--ink);
+  text-align: center;
+  font: inherit;
+}
+.page-jump input::-webkit-inner-spin-button,
+.page-jump input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 .icon-button {
   border: 1px solid var(--line);

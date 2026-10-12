@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -105,6 +111,58 @@ it("keeps paging through bills in the records-first layout", async () => {
       expect.objectContaining({ page: 1 }),
     ),
   );
+});
+it("jumps directly to a page using Enter, preserving filters and resetting scroll", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.list).mockImplementation(async (filters) => ({
+    ...listFor([{ ...bill, description: `虚构第${filters.page}页` }]),
+    page: filters.page,
+    total: 501,
+  }));
+  render(<App />);
+  await screen.findByLabelText("消费标题");
+  await user.selectOptions(screen.getByLabelText("来源平台"), "wechat");
+  await screen.findByLabelText("消费标题");
+  const scroller = screen.getByRole("region", { name: "滚动账单记录" });
+  scroller.scrollTop = 500;
+  fireEvent.scroll(scroller);
+  const input = screen.getByRole("spinbutton", { name: "跳转页码" });
+  await user.clear(input);
+  await user.type(input, "8");
+  await user.keyboard("{Enter}");
+  expect(
+    await screen.findByRole("row", { name: /虚构第8页/ }),
+  ).toBeInTheDocument();
+  expect(api.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ page: 8, provider: "wechat", period: "scope" }),
+  );
+  expect(input).toHaveValue(8);
+  expect(scroller.scrollTop).toBe(0);
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(
+    await screen.findByRole("row", { name: /虚构第9页/ }),
+  ).toBeInTheDocument();
+  expect(input).toHaveValue(9);
+  await user.selectOptions(screen.getByLabelText("分类筛选"), "unclassified");
+  expect(
+    await screen.findByRole("row", { name: /虚构第1页/ }),
+  ).toBeInTheDocument();
+  expect(input).toHaveValue(1);
+});
+it("does not discard an unsaved bill when a page jump is declined", async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  vi.mocked(api.list).mockResolvedValue({ ...listFor(), total: 501 });
+  render(<App />);
+  await user.type(await screen.findByLabelText("给这笔记录留个备注"), "未保存");
+  const input = screen.getByRole("spinbutton", { name: "跳转页码" });
+  await user.clear(input);
+  await user.type(input, "8");
+  await user.keyboard("{Enter}");
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(api.list).toHaveBeenCalledTimes(1);
+  expect(input).toHaveValue(1);
+  expect(screen.getByLabelText("给这笔记录留个备注")).toHaveValue("未保存");
 });
 it("filters reviewed and unreviewed pending bills with independent counts and labels", async () => {
   const user = userEvent.setup();
@@ -244,6 +302,96 @@ it("refreshes the row and detail title after saving without confirming", async (
     expect.objectContaining({ description: "虚构新活动标题", confirm: false }),
     "fictional-token",
   );
+});
+it.each([false, true])(
+  "keeps records and scroll position during and after saving (confirm=%s)",
+  async (confirm) => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "update").mockResolvedValue(
+      detailFor({ ...bill, revision: 2 }),
+    );
+    render(<App />);
+    await screen.findByLabelText("消费标题");
+    if (confirm) {
+      await user.selectOptions(screen.getByLabelText("资金性质"), "expense");
+      await user.selectOptions(screen.getByLabelText("消费大类"), "culture");
+    } else {
+      await user.type(screen.getByLabelText("消费标题"), "新标题");
+    }
+    const scroller = screen.getByRole("region", { name: "滚动账单记录" });
+    scroller.scrollTop = 640;
+    fireEvent.scroll(scroller);
+    let finish: (value: BillList) => void = () => {
+      throw new Error("deferred not initialized");
+    };
+    const pending = new Promise<BillList>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(api.list).mockReturnValueOnce(pending);
+    await user.click(
+      screen.getByRole("button", {
+        name: confirm ? "确认并下一笔 →" : "保存修改",
+      }),
+    );
+    expect(screen.getByRole("region", { name: "账单列表" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    expect(screen.getByRole("row", { name: /虚构演出/ })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /虚构第二笔/ })).toBeInTheDocument();
+    expect(scroller.scrollTop).toBe(640);
+    expect(screen.getByRole("row", { name: /虚构第二笔/ })).toHaveAttribute(
+      "tabindex",
+      "-1",
+    );
+    await user.click(screen.getByRole("row", { name: /虚构第二笔/ }));
+    expect(api.detail).toHaveBeenCalledTimes(1);
+    const remaining = {
+      ...bill,
+      id: "fictional-second",
+      description: "虚构第二笔",
+    };
+    await act(async () => {
+      finish(
+        listFor(
+          confirm
+            ? [remaining]
+            : [{ ...bill, description: "新标题" }, remaining],
+        ),
+      );
+      await pending;
+    });
+    expect(screen.getByRole("region", { name: "滚动账单记录" })).toBe(scroller);
+    expect(scroller.scrollTop).toBe(640);
+    expect(screen.getByRole("region", { name: "账单列表" })).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+  },
+);
+it("preserves scroll on refresh but resets it for changed filters and pages", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.list).mockImplementation(async (filters) => ({
+    ...listFor(),
+    page: filters.page,
+    total: 101,
+  }));
+  render(<App />);
+  await screen.findByLabelText("消费标题");
+  const scroller = screen.getByRole("region", { name: "滚动账单记录" });
+  scroller.scrollTop = 640;
+  fireEvent.scroll(scroller);
+  await user.click(screen.getByRole("button", { name: /刷新/ }));
+  await screen.findByLabelText("消费标题");
+  expect(scroller.scrollTop).toBe(640);
+  await user.selectOptions(screen.getByLabelText("分类筛选"), "unclassified");
+  await screen.findByLabelText("消费标题");
+  expect(scroller.scrollTop).toBe(0);
+  scroller.scrollTop = 320;
+  fireEvent.scroll(scroller);
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  await screen.findByLabelText("消费标题");
+  expect(scroller.scrollTop).toBe(0);
 });
 it("requires discard approval before changing filters or leaving a dirty bill", async () => {
   const user = userEvent.setup();

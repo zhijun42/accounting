@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   count,
   dateText,
@@ -41,7 +41,21 @@ export function BillList({
   onRefresh,
 }: Props) {
   const [search, setSearch] = useState(filters.q);
+  const [pageInput, setPageInput] = useState(String(filters.page));
   const pages = list ? Math.max(1, Math.ceil(list.total / list.page_size)) : 1;
+  const scroller = useRef<HTMLDivElement>(null);
+  const scrollPosition = useRef(0);
+  const filterKey = JSON.stringify(filters);
+  useLayoutEffect(() => {
+    scrollPosition.current = 0;
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [filterKey]);
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = scrollPosition.current;
+  }, [list]);
+  useEffect(() => {
+    setPageInput(String(filters.page));
+  }, [filterKey, filters.page, pages]);
   return (
     <section
       className="records-panel"
@@ -146,10 +160,14 @@ export function BillList({
         </select>
       </div>
       <div
+        ref={scroller}
         className="table-scroll"
         role="region"
         aria-label="滚动账单记录"
         tabIndex={0}
+        onScroll={(event) => {
+          scrollPosition.current = event.currentTarget.scrollTop;
+        }}
       >
         <table>
           <thead>
@@ -161,7 +179,7 @@ export function BillList({
             </tr>
           </thead>
           <tbody>
-            {loading || error || !list?.items.length ? (
+            {error || !list?.items.length ? (
               <tr>
                 <td colSpan={4} className="empty-state">
                   {loading ? (
@@ -196,14 +214,18 @@ export function BillList({
                   <tr
                     key={bill.id}
                     className={`bill-row${bill.id === selected ? " selected" : ""}`}
-                    tabIndex={saving ? -1 : 0}
+                    tabIndex={saving || loading ? -1 : 0}
                     aria-selected={bill.id === selected}
                     aria-label={`${description}，${money(bill.amount_cents)}`}
                     onClick={() => {
-                      if (!saving) onSelect(bill.id);
+                      if (!saving && !loading) onSelect(bill.id);
                     }}
                     onKeyDown={(event) => {
-                      if (!saving && ["Enter", " "].includes(event.key)) {
+                      if (
+                        !saving &&
+                        !loading &&
+                        ["Enter", " "].includes(event.key)
+                      ) {
                         event.preventDefault();
                         onSelect(bill.id);
                       }
@@ -268,9 +290,46 @@ export function BillList({
           >
             ‹
           </button>
-          <span>
-            {filters.page} / {pages}
-          </span>
+          <form
+            className="page-jump"
+            aria-label="页码跳转"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const page = Number(pageInput);
+              if (
+                loading ||
+                saving ||
+                !list?.total ||
+                !Number.isSafeInteger(page) ||
+                page < 1 ||
+                page > pages
+              )
+                return;
+              setPageInput(String(filters.page));
+              if (page !== filters.page) onFilter({ ...filters, page });
+            }}
+          >
+            <input
+              type="number"
+              inputMode="numeric"
+              aria-label="跳转页码"
+              title={`输入 1—${pages} 的整数页码，按 Enter 跳转`}
+              min={1}
+              max={pages}
+              step={1}
+              required
+              value={pageInput}
+              disabled={loading || saving || pages <= 1}
+              onChange={(event) => setPageInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
+            />
+            <span>/ {pages}</span>
+          </form>
           <button
             className="icon-button"
             disabled={loading || saving || filters.page >= pages}
