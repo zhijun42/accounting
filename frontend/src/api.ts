@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  annualSpendingSchema,
   categoriesSchema,
   categoryDetailSchema,
   categorySpendingSchema,
@@ -85,6 +86,11 @@ export function dateRange(period: string): [string, string] {
 }
 
 export const api = {
+  annualSpending: (year: string) =>
+    request(
+      "/api/spending?" + new URLSearchParams({ year }),
+      annualSpendingSchema,
+    ),
   spending: (month?: string) =>
     request(
       "/api/spending" + (month ? "?" + new URLSearchParams({ month }) : ""),

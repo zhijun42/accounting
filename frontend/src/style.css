@@ -242,6 +242,65 @@ textarea:focus {
   gap: 24px;
   flex-wrap: wrap;
 }
+.spending-period-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #e9eff8;
+}
+.spending-period-tabs button {
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 14px;
+  background: transparent;
+  color: #74869f;
+  font-size: 12px;
+}
+.spending-period-tabs button[aria-pressed="true"] {
+  background: #fff;
+  color: #245faa;
+  box-shadow: 0 1px 4px #25354a12;
+}
+.year-select {
+  border: 1px solid #dee6f1;
+  border-radius: 7px;
+  background: #fff;
+  color: #25354a;
+  font-size: 22px;
+  font-weight: 600;
+  padding: 8px 14px;
+}
+.annual-months {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 24px;
+}
+.annual-months button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid #e6edf7;
+  border-radius: 10px;
+  padding: 16px 12px;
+  color: #435f83;
+  background: #f5f8fe;
+}
+.annual-months button:hover {
+  border-color: #82baf7;
+  background: #eaf2ff;
+}
+.annual-months strong {
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.annual-months small {
+  font-size: 10px;
+  color: #8a9bb3;
+}
 .month-control input {
   border: 0;
   background: transparent;
@@ -621,9 +680,21 @@ textarea:focus {
 .spending-error button {
   margin-left: 15px;
 }
+.review-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: default;
+}
+.bills-review-backdrop {
+  display: none;
+}
 .overview-review-panel {
   position: fixed;
-  z-index: 10;
+  z-index: 20;
   right: 16px;
   top: 16px;
   bottom: 16px;
@@ -1660,6 +1731,9 @@ dialog::backdrop {
   }
 }
 @media (max-width: 760px) {
+  .bills-review-backdrop {
+    display: block;
+  }
   .workspace {
     padding: 16px 12px;
   }
@@ -1687,7 +1761,7 @@ dialog::backdrop {
     width: min(420px, calc(100vw - 50px));
     height: 100dvh;
     min-height: 0;
-    z-index: 5;
+    z-index: 20;
     border-radius: 12px 0 0 12px;
     box-shadow: -20px 0 100px #152d2555;
   }

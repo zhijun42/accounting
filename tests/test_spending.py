@@ -2,7 +2,7 @@ from uuid import uuid4
 
 from accounting.database import Database, now
 from accounting.ingest import insert
-from accounting.spending import month_dates, spending_overview
+from accounting.spending import annual_spending_overview, month_dates, spending_overview
 from accounting.web import create_category, update_bill
 from test_web import ReviewFixture
 
@@ -115,6 +115,10 @@ class SpendingTests(ReviewFixture):
         self.assertEqual([record["id"] for record in result["records"]], [accepted])
         self.assertEqual(result["unconfirmed_count"], 3)
         self.assertEqual(result["unallocated_refund_count"], 1)
+        annual = annual_spending_overview(self.db.connection, "2026")
+        self.assertEqual([record["id"] for record in annual["records"]], [accepted])
+        self.assertEqual(annual["unconfirmed_count"], 5)
+        self.assertEqual(annual["unallocated_refund_count"], 1)
 
     def test_personal_share_and_cross_month_refund_without_double_subtracting_reimbursement(self):
         expense = self.add_bill(amount_cents=48800, personal_base_cents=32800)
@@ -137,6 +141,7 @@ class SpendingTests(ReviewFixture):
         self.relate(expense, refund, 5000, 5000)
         result = spending_overview(self.db.connection, "2026-09")
         self.assertEqual(result["total_cents"], 27800)
+        self.assertEqual(annual_spending_overview(self.db.connection, "2026")["total_cents"], 27800)
         self.assertEqual(result["records"][0]["amount_cents"], 48800)
         self.assertEqual(spending_overview(self.db.connection, "2026-10")["total_cents"], 0)
         self.assertEqual(
@@ -153,6 +158,74 @@ class SpendingTests(ReviewFixture):
         self.assertEqual(result["bill_count"], 0)
         self.assertEqual(result["total_cents"], 0)
         self.assertFalse(result["categories"])
+        self.assertEqual(annual_spending_overview(self.db.connection, "2026")["bill_count"], 0)
+
+    def test_annual_total_equals_twelve_months_and_categories_without_page_limits(self):
+        for number in range(1, 13):
+            for index in range(6):
+                self.add_bill(
+                    usage_date=f"2026-{number:02d}-01",
+                    amount_cents=1000 + index,
+                    personal_base_cents=1000 + index,
+                )
+        result = annual_spending_overview(self.db.connection, "2026")
+        monthly = [
+            spending_overview(self.db.connection, f"2026-{number:02d}") for number in range(1, 13)
+        ]
+        self.assertEqual(result["bill_count"], 72)
+        self.assertEqual(len(result["records"]), 72)
+        self.assertEqual(result["total_cents"], sum(month["total_cents"] for month in monthly))
+        self.assertEqual(
+            result["total_cents"], sum(month["amount_cents"] for month in result["months"])
+        )
+        self.assertEqual(
+            result["total_cents"], sum(c["amount_cents"] for c in result["categories"])
+        )
+        self.assertEqual(
+            [m["amount_cents"] for m in result["months"]], [m["total_cents"] for m in monthly]
+        )
+
+    def test_annual_usage_dates_and_timezone_boundaries_move_spending_between_years(self):
+        moved_in = self.add_bill(paid_at="2025-12-01T04:00:00Z", usage_date="2026-01-01")
+        moved_out = self.add_bill(usage_date="2027-01-01")
+        local_new_year = self.add_bill(paid_at="2026-12-31T16:01:00Z")
+        result = annual_spending_overview(self.db.connection, "2026")
+        self.assertEqual([r["id"] for r in result["records"]], [moved_in])
+        self.assertEqual(result["months"][0]["amount_cents"], 1200)
+        next_year = annual_spending_overview(self.db.connection, "2027")
+        self.assertEqual({r["id"] for r in next_year["records"]}, {moved_out, local_new_year})
+        self.assertEqual(next_year["total_cents"], 2400)
+        self.assertEqual(result["available_years"], ["2027", "2026"])
+
+    def test_cross_year_refund_reduces_original_usage_year(self):
+        origin = self.add_bill()
+        refund = self.add_bill(
+            kind="refund",
+            direction="inflow",
+            category_id=None,
+            personal_base_cents=None,
+            paid_at="2027-01-01T04:00:00Z",
+            amount_cents=500,
+        )
+        self.relate(origin, refund, 500, 500)
+        self.assertEqual(annual_spending_overview(self.db.connection, "2026")["total_cents"], 700)
+        self.assertEqual(annual_spending_overview(self.db.connection, "2027")["total_cents"], 0)
+
+    def test_empty_annual_overview_contains_twelve_months_and_selectable_year(self):
+        result = annual_spending_overview(self.db.connection, "2028")
+        self.assertEqual(result["total_cents"], 0)
+        self.assertEqual(result["bill_count"], 0)
+        self.assertEqual(len(result["months"]), 12)
+        self.assertEqual(
+            result["months"][-1], {"month": "2028-12", "amount_cents": 0, "bill_count": 0}
+        )
+        self.assertIn("2028", result["available_years"])
+        self.assertFalse(result["categories"])
+
+    def test_invalid_years_are_rejected(self):
+        for year in ("2026-09", "26", "20260", "", "0000", "0999", 2026):
+            with self.subTest(year=year), self.assertRaises(ValueError):
+                annual_spending_overview(self.db.connection, year)
 
     def test_partial_refund_allocation_warns_about_unallocated_remainder(self):
         expense = self.add_bill()
@@ -184,6 +257,7 @@ class SpendingTests(ReviewFixture):
         try:
             result = spending_overview(readonly.connection, "2026-09")
             self.assertEqual(result["bill_count"], 1)
+            self.assertEqual(annual_spending_overview(readonly.connection, "2026")["bill_count"], 1)
         finally:
             readonly.close()
         self.assertEqual(list(self.db.connection.iterdump()), before)

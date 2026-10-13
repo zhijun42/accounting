@@ -1,4 +1,4 @@
-import type { Spending, SpendingRecord } from "../models";
+import type { AnnualSpending, Spending, SpendingRecord } from "../models";
 
 export const spendingRecord: SpendingRecord = {
   id: "fictional-culture",
@@ -87,5 +87,32 @@ export function spendingFor(
       };
     }),
     records,
+  };
+}
+
+export function annualSpendingFor(
+  records: SpendingRecord[] = [spendingRecord],
+  year = "2026",
+  availableYears = [year],
+): AnnualSpending {
+  const { month: _month, days: _days, ...summary } = spendingFor(records);
+  return {
+    ...summary,
+    year,
+    available_years: availableYears,
+    months: Array.from({ length: 12 }, (_, index) => {
+      const month = `${year}-${String(index + 1).padStart(2, "0")}`;
+      const monthly = records.filter((record) =>
+        record.effective_usage_date.startsWith(month),
+      );
+      return {
+        month,
+        amount_cents: monthly.reduce(
+          (sum, record) => sum + record.personal_net_cents,
+          0,
+        ),
+        bill_count: monthly.length,
+      };
+    }),
   };
 }

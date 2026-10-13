@@ -12,7 +12,11 @@ import { App } from "../App";
 import { api } from "../api";
 import { parseRoute, routeURL } from "../routing";
 import { bill, categories, detailFor, listFor } from "./fixtures";
-import { spendingFor, spendingRecord } from "./spendingFixtures";
+import {
+  annualSpendingFor,
+  spendingFor,
+  spendingRecord,
+} from "./spendingFixtures";
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -38,6 +42,7 @@ beforeEach(() => {
     review_items: [],
   }));
   vi.spyOn(api, "spending").mockResolvedValue(spendingFor());
+  vi.spyOn(api, "annualSpending").mockResolvedValue(annualSpendingFor());
   vi.spyOn(api, "categorySpending").mockImplementation(async (id) => ({
     category: categories.find((item) => item.id === id)!,
     total_cents: 32800 * 101,
@@ -84,6 +89,8 @@ it.each([
     "/bills?q=%E6%94%80%E5%B2%A9",
   ],
   ["/update-history", "", "/update-history"],
+  ["/overview", "?year=2026&month=2026-09&day=21", "/overview?year=2026"],
+  ["/overview", "?year=invalid&month=2026-09", "/overview?month=2026-09"],
 ])(
   "canonicalizes %s%s without retaining defaults or invalid values",
   (path, search, expected) => {
@@ -143,6 +150,51 @@ it("opens a day deep link with day=21, preserving month and expanded category", 
   );
 });
 
+it("defaults to monthly spending and remembers the month when switching periods", async () => {
+  const user = userEvent.setup();
+  const router = open("/overview?month=2026-09&day=21");
+  await screen.findByLabelText("本月总消费");
+  expect(screen.getByRole("button", { name: "月度消费" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(screen.queryByText("按使用日期，认识每个月的生活")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "年度消费" }));
+  expect(router.state.location.search).toBe("?year=2026");
+  expect(await screen.findByLabelText("本年总消费")).toHaveTextContent(
+    "¥328.00",
+  );
+  expect(screen.getByRole("button", { name: "年度消费" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(api.annualSpending).toHaveBeenCalledWith("2026");
+  await user.click(screen.getByRole("button", { name: "月度消费" }));
+  await screen.findByLabelText("本月总消费");
+  expect(router.state.location.search).toBe("?month=2026-09");
+  await act(async () => {
+    await router.navigate(-1);
+  });
+  await screen.findByLabelText("本年总消费");
+  expect(screen.getByLabelText("消费年份")).toHaveValue("2026");
+});
+
+it("opens annual category deep links and restores the year after returning from a month", async () => {
+  const user = userEvent.setup();
+  const router = open("/overview?year=2026&category=culture");
+  await screen.findByLabelText("本年总消费");
+  expect(screen.getByRole("row", { name: /虚构秋日演出/ })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /2026-09，消费/ }));
+  await screen.findByLabelText("本月总消费");
+  expect(router.state.location.search).toBe("?month=2026-09");
+  await act(async () => {
+    await router.navigate(-1);
+  });
+  await screen.findByLabelText("本年总消费");
+  expect(router.state.location.search).toBe("?year=2026&category=culture");
+  expect(screen.getByRole("row", { name: /虚构秋日演出/ })).toBeInTheDocument();
+});
+
 it("records day expansion and returns to the prior calendar with browser back", async () => {
   const user = userEvent.setup();
   const router = open("/overview?month=2026-09");
@@ -165,6 +217,11 @@ it("restores category paging, sort and nested scroll when returning from a bill"
   const scroller = screen.getByRole("region", { name: "滚动消费明细" });
   scroller.scrollTop = 280;
   fireEvent.scroll(scroller);
+  expect(
+    JSON.parse(
+      sessionStorage.getItem("accounting.navigation-scroll.v1") ?? "{}",
+    )[router.state.location.key]?.regions["category-records"],
+  ).toBe(280);
   await user.click(screen.getAllByRole("row")[1]!);
   await screen.findByLabelText("消费标题");
   expect(new URLSearchParams(router.state.location.search).get("bill")).toMatch(
@@ -178,8 +235,10 @@ it("restores category paging, sort and nested scroll when returning from a bill"
       screen.queryByRole("complementary", { name: "逐笔核对" }),
     ).toBeNull(),
   );
-  expect(screen.getByRole("region", { name: "滚动消费明细" }).scrollTop).toBe(
-    280,
+  await waitFor(() =>
+    expect(screen.getByRole("region", { name: "滚动消费明细" }).scrollTop).toBe(
+      280,
+    ),
   );
   expect(screen.getByLabelText("消费明细页码")).toHaveValue("2");
   expect(screen.getByLabelText("消费明细排序")).toHaveValue("date");
@@ -384,4 +443,132 @@ it("blocks browser back while saving, then closes via the original history entry
   await waitFor(() => expect(screen.queryByLabelText("消费标题")).toBeNull());
   expect(router.state.location.search).toBe("");
   expect(router.state.historyAction).toBe("POP");
+});
+
+it.each([
+  "/overview?month=2026-09&category=culture",
+  "/overview?year=2026&category=culture",
+  "/categories/culture?page=2",
+])(
+  "dismisses a clean popup without changing the background view or scroll (%s)",
+  async (path) => {
+    const user = userEvent.setup();
+    const router = open(path);
+    await screen.findByRole("region", { name: "滚动消费明细" });
+    const scroller = screen.getByRole("region", { name: "滚动消费明细" });
+    scroller.scrollTop = 320;
+    fireEvent.scroll(scroller);
+    await user.click(screen.getAllByRole("row")[1]!);
+    await screen.findByLabelText("消费标题");
+    expect(new URLSearchParams(router.state.location.search).has("bill")).toBe(
+      true,
+    );
+    await user.click(screen.getByRole("button", { name: "关闭账单弹窗" }));
+    await waitFor(() => expect(screen.queryByLabelText("消费标题")).toBeNull());
+    expect(router.state.location.pathname + router.state.location.search).toBe(
+      path,
+    );
+    expect(router.state.historyAction).toBe("POP");
+    await waitFor(() => expect(scroller.scrollTop).toBe(320));
+    expect(api.history).not.toHaveBeenCalled();
+  },
+);
+
+it("does not dismiss the popup when clicking its form or opening a category dialog", async () => {
+  const user = userEvent.setup();
+  const router = open("/overview?year=2026&category=culture");
+  await user.click(await screen.findByRole("row", { name: /虚构秋日演出/ }));
+  await user.click(await screen.findByLabelText("消费标题"));
+  const before = router.state.location.search;
+  expect(screen.getByLabelText("消费标题")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /新分类/ }));
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "关闭账单弹窗" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "关闭账单弹窗" }));
+  expect(router.state.location.search).toBe(before);
+  expect(screen.getByLabelText("消费标题")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(screen.getByRole("button", { name: "关闭账单弹窗" })).toBeEnabled();
+});
+
+it("asks before discarding edits on an outside click and keeps the draft when declined", async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const router = open("/categories/culture");
+  await user.click(await screen.findByRole("row", { name: /虚构消费0，/ }));
+  await user.type(
+    await screen.findByLabelText("给这笔记录留个备注"),
+    "不可丢失的草稿",
+  );
+  const before = router.state.location.search;
+  await user.click(screen.getByRole("button", { name: "关闭账单弹窗" }));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("给这笔记录留个备注")).toHaveValue(
+    "不可丢失的草稿",
+  );
+  expect(router.state.location.search).toBe(before);
+  confirm.mockReturnValue(true);
+  await user.click(screen.getByRole("button", { name: "关闭账单弹窗" }));
+  await waitFor(() => expect(screen.queryByLabelText("消费标题")).toBeNull());
+  expect(router.state.location.search).toBe("");
+});
+
+it("ignores outside clicks while a bill save is pending", async () => {
+  const user = userEvent.setup();
+  let finish!: (result: ReturnType<typeof detailFor>) => void;
+  vi.spyOn(api, "update").mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const router = open("/categories/culture");
+  await user.click(await screen.findByRole("row", { name: /虚构消费0，/ }));
+  await screen.findByLabelText("消费标题");
+  const before = router.state.location.search;
+  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  const outside = screen.getByRole("button", { name: "关闭账单弹窗" });
+  expect(outside).toBeDisabled();
+  await user.click(outside);
+  expect(router.state.location.search).toBe(before);
+  expect(screen.getByLabelText("消费标题")).toBeInTheDocument();
+  await act(async () => {
+    finish(detailFor({ ...bill, id: "record-0", revision: 2 }));
+  });
+  await waitFor(() => expect(screen.queryByLabelText("消费标题")).toBeNull());
+});
+
+it("dismisses a directly opened bill by replacing its URL instead of leaving the app", async () => {
+  const user = userEvent.setup();
+  const router = open("/overview?year=2026&bill=fictional-culture");
+  await screen.findByLabelText("消费标题");
+  await user.click(screen.getByRole("button", { name: "关闭账单弹窗" }));
+  await waitFor(() => expect(screen.queryByLabelText("消费标题")).toBeNull());
+  expect(router.state.location.pathname + router.state.location.search).toBe(
+    "/overview?year=2026",
+  );
+  expect(router.state.historyAction).toBe("REPLACE");
+});
+
+it("can close while loading and ignores the detail response that arrives afterward", async () => {
+  const user = userEvent.setup();
+  let finish!: (result: ReturnType<typeof detailFor>) => void;
+  vi.mocked(api.detail).mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const router = open("/categories/culture");
+  await user.click(await screen.findByRole("row", { name: /虚构消费0，/ }));
+  expect(
+    await screen.findByRole("heading", { name: "正在读取消费…" }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "关闭账单弹窗" }));
+  await act(async () => {
+    finish(detailFor({ ...bill, id: "record-0" }));
+  });
+  expect(screen.queryByLabelText("消费标题")).toBeNull();
+  expect(screen.queryByRole("button", { name: "关闭账单弹窗" })).toBeNull();
+  expect(router.state.location.pathname + router.state.location.search).toBe(
+    "/categories/culture",
+  );
 });

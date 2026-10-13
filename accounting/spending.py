@@ -33,25 +33,11 @@ def spending_records(connection, where, values):
     ]
 
 
-def spending_overview(connection, month=None):
-    if month is None:
-        latest = connection.execute("""
-            SELECT MAX(date(b.paid_at, '+8 hours')) FROM personal_expenses e
-            JOIN bills b ON b.id = e.id
-        """).fetchone()[0]
-        month = (latest or datetime.now(timezone(timedelta(hours=8))).date().isoformat())[:7]
-    start, end = month_dates(month)
+def spending_summary(connection, start, end):
     records = spending_records(connection, "e.effective_usage_date BETWEEN ? AND ?", (start, end))
-    days = {
-        f"{month}-{day:02d}": {"date": f"{month}-{day:02d}", "amount_cents": 0, "bill_count": 0}
-        for day in range(1, int(end[-2:]) + 1)
-    }
     categories = {}
     for record in records:
         amount = record["personal_net_cents"]
-        day = days[record["effective_usage_date"]]
-        day["amount_cents"] += amount
-        day["bill_count"] += 1
         root_id = record["root_category_id"]
         category = categories.setdefault(
             root_id,
@@ -106,14 +92,63 @@ def spending_overview(connection, month=None):
         (start, end),
     ).fetchone()[0]
     return {
-        "month": month,
         "total_cents": sum(r["personal_net_cents"] for r in records),
         "bill_count": len(records),
         "manual_date_count": sum(r["usage_date_source"] == "manual" for r in records),
         "payment_date_count": sum(r["usage_date_source"] == "payment_default" for r in records),
         "unconfirmed_count": unconfirmed,
         "unallocated_refund_count": unallocated_refunds,
-        "days": list(days.values()),
         "categories": ranked,
         "records": records,
+    }
+
+
+def spending_overview(connection, month=None):
+    if month is None:
+        latest = connection.execute("""
+            SELECT MAX(date(b.paid_at, '+8 hours')) FROM personal_expenses e
+            JOIN bills b ON b.id = e.id
+        """).fetchone()[0]
+        month = (latest or datetime.now(timezone(timedelta(hours=8))).date().isoformat())[:7]
+    start, end = month_dates(month)
+    summary = spending_summary(connection, start, end)
+    days = {
+        f"{month}-{day:02d}": {"date": f"{month}-{day:02d}", "amount_cents": 0, "bill_count": 0}
+        for day in range(1, int(end[-2:]) + 1)
+    }
+    for record in summary["records"]:
+        day = days[record["effective_usage_date"]]
+        day["amount_cents"] += record["personal_net_cents"]
+        day["bill_count"] += 1
+    return {"month": month, **summary, "days": list(days.values())}
+
+
+def annual_spending_overview(connection, year):
+    if not isinstance(year, str) or not re.fullmatch(r"[1-9][0-9]{3}", year):
+        raise ValueError("Year must be YYYY")
+    summary = spending_summary(connection, f"{year}-01-01", f"{year}-12-31")
+    months = {
+        f"{year}-{number:02d}": {
+            "month": f"{year}-{number:02d}",
+            "amount_cents": 0,
+            "bill_count": 0,
+        }
+        for number in range(1, 13)
+    }
+    for record in summary["records"]:
+        month = months[record["effective_usage_date"][:7]]
+        month["amount_cents"] += record["personal_net_cents"]
+        month["bill_count"] += 1
+    years = connection.execute("""
+        SELECT DISTINCT substr(COALESCE(usage_date, date(paid_at, '+8 hours')), 1, 4)
+        FROM bills
+        WHERE deleted_at IS NULL AND kind IN ('pending', 'expense')
+          AND payment_status = 'settled' AND inclusion_status = 'included'
+          AND currency = 'CNY' AND amount_cents > 0
+    """).fetchall()
+    return {
+        "year": year,
+        "available_years": sorted({year, *(row[0] for row in years)}, reverse=True),
+        **summary,
+        "months": list(months.values()),
     }

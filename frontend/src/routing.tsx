@@ -14,6 +14,7 @@ export const defaultFilters: Filters = {
 export type RecordNavigation = { page: number; sort: "date" | "amount" };
 export type OverviewNavigation = {
   month: string | undefined;
+  year: string | undefined;
   day: number | null;
   expanded: string | null;
   child: string | null;
@@ -68,15 +69,19 @@ export function parseRoute(pathname: string, search: string): RouteState {
   const view = categoryPath
     ? "categories"
     : (paths[pathname.replace(/\/$/, "") || "/"] ?? "overview");
+  const yearValue = query.get("year");
+  const year =
+    yearValue && /^[1-9]\d{3}$/.test(yearValue) ? yearValue : undefined;
   const monthValue = query.get("month");
   const month =
-    monthValue && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(monthValue)
+    !year && monthValue && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(monthValue)
       ? monthValue
       : undefined;
   const lastDay = month ? new Date(`${month}-01T00:00:00Z`) : null;
   if (lastDay) lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
   const dayValue = query.get("day");
   const day =
+    !year &&
     dayValue &&
     /^\d{1,2}$/.test(dayValue) &&
     Number(dayValue) >= 1 &&
@@ -91,6 +96,7 @@ export function parseRoute(pathname: string, search: string): RouteState {
       pathname.replace(/\/$/, "") in paths,
     categoryId: categoryPath?.[1] ?? null,
     month,
+    year,
     day,
     expanded: identifier(query.get("category")),
     child: identifier(query.get("subcategory")),
@@ -172,15 +178,18 @@ export function routeURL(route: RouteState): string {
   let path: string;
   if (route.view === "overview") {
     path = "/overview";
-    put("month", route.month);
-    put("day", route.day);
+    put("year", route.year);
+    if (!route.year) {
+      put("month", route.month);
+      put("day", route.day);
+    }
     put("category", route.expanded);
     put("subcategory", route.expanded ? route.child : null);
     if (route.expanded) {
       put("sort", route.records.sort, "amount");
       put("page", route.records.page, 1);
     }
-    if (route.day) {
+    if (route.day && !route.year) {
       put("daySort", route.dailyRecords.sort, "date");
       put("dayPage", route.dailyRecords.page, 1);
     }
@@ -213,6 +222,7 @@ export function useOverviewNavigation() {
   const context = useContext(RouteContext);
   const [local, setLocal] = useState<OverviewNavigation>({
     month: undefined,
+    year: undefined,
     day: null,
     expanded: null,
     child: null,
@@ -226,11 +236,14 @@ export function useOverviewNavigation() {
           ...patch,
           billId: null,
           records:
-            "expanded" in patch || "child" in patch || "month" in patch
+            "expanded" in patch ||
+            "child" in patch ||
+            "month" in patch ||
+            "year" in patch
               ? { page: 1, sort: "amount" }
               : context.route.records,
           dailyRecords:
-            "day" in patch || "month" in patch
+            "day" in patch || "month" in patch || "year" in patch
               ? { page: 1, sort: "date" }
               : context.route.dailyRecords,
         },

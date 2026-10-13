@@ -32,7 +32,7 @@ type SearchOrigin = {
   scrollTop: number;
 };
 const headings: Record<View, [string, string]> = {
-  overview: ["消费概览", "按使用日期，认识每个月的生活"],
+  overview: ["消费概览", ""],
   bills: ["账单核对", "按支付日期浏览 · 跨平台记录可能重复，核对后再统计"],
   categories: ["分类管理", "自定义大类与小类"],
   history: ["修改记录", "查看修改前后、执行者与理由"],
@@ -85,7 +85,13 @@ export function App() {
   const bootPending = useRef(false);
   const [initialized, setInitialized] = useState(false);
   const [contentReady, setContentReady] = useState({ key: "", ready: false });
-  const contentKey = `${route.view}:${route.month ?? ""}:${route.categoryId ?? ""}`;
+  const contentKey = `${route.view}:${route.month ?? ""}:${route.year ?? ""}:${route.categoryId ?? ""}`;
+  const monthlyMonth = useRef(route.month);
+  const rememberMonth = useCallback((month: string) => {
+    monthlyMonth.current = month;
+  }, []);
+  if (route.view === "overview" && !route.year && route.month)
+    monthlyMonth.current = route.month;
   const onContentReady = useCallback(
     (ready: boolean) => setContentReady({ key: contentKey, ready }),
     [contentKey],
@@ -444,6 +450,23 @@ export function App() {
       filters: { ...filters, page: 1 },
     });
   }
+  function changeOverviewPeriod(annual: boolean) {
+    if (annual === !!route.year) return;
+    go({
+      ...route,
+      year: annual
+        ? (monthlyMonth.current?.slice(0, 4) ??
+          String(new Date().getFullYear()))
+        : undefined,
+      month: annual ? undefined : monthlyMonth.current,
+      day: null,
+      expanded: null,
+      child: null,
+      billId: null,
+      records: { page: 1, sort: "amount" },
+      dailyRecords: { page: 1, sort: "date" },
+    });
+  }
   async function loadHistory() {
     const request = sequence.current;
     setLoading(true);
@@ -549,6 +572,16 @@ export function App() {
     );
   return (
     <RouteContext.Provider value={{ route, go }}>
+      {open && view !== "history" && (
+        <button
+          type="button"
+          className={`review-backdrop${view === "bills" ? " bills-review-backdrop" : ""}`}
+          aria-label="关闭账单弹窗"
+          tabIndex={-1}
+          disabled={saving || !!dialog}
+          onClick={closeDetail}
+        />
+      )}
       <aside className="sidebar">
         <a
           className="brand"
@@ -604,7 +637,30 @@ export function App() {
         <header className="page-header">
           <div>
             <h1>{title}</h1>
-            <p>{subtitle}</p>
+            {view === "overview" ? (
+              <div
+                className="spending-period-tabs"
+                role="group"
+                aria-label="消费周期"
+              >
+                <button
+                  disabled={saving}
+                  aria-pressed={!route.year}
+                  onClick={() => changeOverviewPeriod(false)}
+                >
+                  月度消费
+                </button>
+                <button
+                  disabled={saving}
+                  aria-pressed={!!route.year}
+                  onClick={() => changeOverviewPeriod(true)}
+                >
+                  年度消费
+                </button>
+              </div>
+            ) : (
+              <p>{subtitle}</p>
+            )}
           </div>
         </header>
         {view === "overview" &&
@@ -616,6 +672,7 @@ export function App() {
                 selected={open ? (detail?.bill.id ?? null) : null}
                 onSelect={(id) => void select(id)}
                 onBeforeMonthChange={discardAllowed}
+                onMonthLoaded={rememberMonth}
                 onReady={onContentReady}
               />
             </>

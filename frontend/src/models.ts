@@ -142,27 +142,33 @@ const spendingGroupSchema = z.object({
   amount_cents: integer.nonnegative(),
   bill_count: integer.nonnegative(),
 });
-export const spendingSchema = z.object({
-  month: z.string().regex(/^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/),
+const spendingSummarySchema = z.object({
   total_cents: integer.nonnegative(),
   bill_count: integer.nonnegative(),
   manual_date_count: integer.nonnegative(),
   payment_date_count: integer.nonnegative(),
   unconfirmed_count: integer.nonnegative(),
   unallocated_refund_count: integer.nonnegative(),
-  days: z.array(
-    z.object({
-      date: z.string(),
-      amount_cents: integer.nonnegative(),
-      bill_count: integer.nonnegative(),
-    }),
-  ),
   categories: z.array(
     spendingGroupSchema.extend({ children: z.array(spendingGroupSchema) }),
   ),
   records: z.array(spendingRecordSchema),
 });
+const periodAmountSchema = z.object({
+  amount_cents: integer.nonnegative(),
+  bill_count: integer.nonnegative(),
+});
+export const spendingSchema = spendingSummarySchema.extend({
+  month: z.string().regex(/^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/),
+  days: z.array(periodAmountSchema.extend({ date: z.string() })),
+});
+export const annualSpendingSchema = spendingSummarySchema.extend({
+  year: z.string().regex(/^[1-9][0-9]{3}$/),
+  available_years: z.array(z.string().regex(/^[1-9][0-9]{3}$/)),
+  months: z.array(periodAmountSchema.extend({ month: z.string() })),
+});
 export type Spending = z.infer<typeof spendingSchema>;
+export type AnnualSpending = z.infer<typeof annualSpendingSchema>;
 export type SpendingRecord = z.infer<typeof spendingRecordSchema>;
 export const categoryDetailSchema = z.object({
   category: categorySchema,

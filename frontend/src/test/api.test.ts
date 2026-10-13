@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { api, APIError } from "../api";
 import { bill, categories, detailFor, listFor } from "./fixtures";
-import { spendingFor } from "./spendingFixtures";
+import { annualSpendingFor, spendingFor } from "./spendingFixtures";
 
 it("requests a usage-date spending month and validates money and date provenance", async () => {
   const data = spendingFor();
@@ -26,6 +26,28 @@ it("requests a usage-date spending month and validates money and date provenance
   expect(fetch.mock.calls[0]?.[0]).toBe("/api/spending?month=2026-09");
   await expect(api.spending()).rejects.toThrow("接口数据与界面类型不一致");
   await expect(api.spending()).rejects.toThrow("接口数据与界面类型不一致");
+});
+
+it("requests an annual total and validates its years and integer amounts", async () => {
+  const data = annualSpendingFor();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify(data)))
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ ...data, available_years: [2026] })),
+    )
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ ...data, total_cents: 1.5 })),
+    );
+  vi.stubGlobal("fetch", fetch);
+  expect(await api.annualSpending("2026")).toEqual(data);
+  expect(fetch.mock.calls[0]?.[0]).toBe("/api/spending?year=2026");
+  await expect(api.annualSpending("2026")).rejects.toThrow(
+    "接口数据与界面类型不一致",
+  );
+  await expect(api.annualSpending("2026")).rejects.toThrow(
+    "接口数据与界面类型不一致",
+  );
 });
 
 it("rejects successful HTTP responses that do not satisfy runtime types", async () => {

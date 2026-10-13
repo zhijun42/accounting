@@ -96,8 +96,10 @@ export function useHistoryScroll(ready: boolean) {
     if ("scrollRestoration" in window.history)
       window.history.scrollRestoration = "manual";
     const capture = () => {
-      if (!restoring.current)
-        saveScroll(currentKey.current, rememberedSelection(currentKey.current));
+      if (restoring.current && target.current) return;
+      saveScroll(currentKey.current, rememberedSelection(currentKey.current));
+      // An early scroll must survive the first asynchronous view becoming ready.
+      if (restoring.current) target.current = remembered(currentKey.current);
     };
     document.addEventListener("scroll", capture, true);
     window.addEventListener("scroll", capture);
