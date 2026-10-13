@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { api, APIError } from "../api";
-import { bill, detailFor, listFor } from "./fixtures";
+import { bill, categories, detailFor, listFor } from "./fixtures";
 import { spendingFor } from "./spendingFixtures";
 
 it("requests a usage-date spending month and validates money and date provenance", async () => {
@@ -137,4 +137,51 @@ it("explains unavailable local service and malformed JSON", async () => {
   vi.stubGlobal("fetch", fetch);
   await expect(api.session()).rejects.toThrow("无法连接本地服务");
   await expect(api.session()).rejects.toThrow("无法识别的数据");
+});
+
+it("uses typed category endpoints and explicit revision and deletion preview tokens", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          category: categories[0],
+          records: [],
+          total_cents: 0,
+        }),
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          category: categories[0],
+          bill_count: 0,
+          archived_bill_count: 0,
+          child_count: 0,
+          delete_token: "a".repeat(64),
+        }),
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ id: "culture", categories })),
+    )
+    .mockResolvedValueOnce(new Response(JSON.stringify({ categories })));
+  vi.stubGlobal("fetch", fetch);
+  await api.categorySpending("culture");
+  await api.categoryDetail("culture");
+  await api.updateCategory("culture", "文艺", "", 1, "token");
+  await api.deleteCategory("culture", "a".repeat(64), "sport", "token");
+  expect(fetch.mock.calls[0]?.[0]).toBe("/api/categories/culture/spending");
+  expect(fetch.mock.calls[1]?.[0]).toBe("/api/categories/culture");
+  expect(fetch.mock.calls[2]?.[1]).toMatchObject({
+    method: "POST",
+    body: JSON.stringify({ name: "文艺", parent_id: null, revision: 1 }),
+  });
+  expect(fetch.mock.calls[3]?.[1]).toMatchObject({
+    method: "POST",
+    body: JSON.stringify({
+      delete_token: "a".repeat(64),
+      replacement_id: "sport",
+    }),
+  });
 });

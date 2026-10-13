@@ -18,10 +18,15 @@ from accounting.web import (
     LocalServer,
     backup_database,
     bill_detail,
+    category_detail,
+    category_rows,
+    category_spending,
     create_category,
+    delete_category,
     history_rows,
     list_bills,
     update_bill,
+    update_category,
 )
 
 
@@ -759,6 +764,204 @@ class ReviewTests(ReviewFixture):
             copy.close()
 
 
+class CategoryTests(ReviewFixture):
+    def category(self, identifier):
+        return category_detail(self.db.connection, identifier)["category"]
+
+    def remove(self, identifier, replacement=None):
+        preview = category_detail(self.db.connection, identifier)
+        return delete_category(
+            self.db,
+            identifier,
+            {"delete_token": preview["delete_token"], "replacement_id": replacement},
+        )
+
+    def test_rename_root_and_child_and_reparent_keep_bill_identity_and_audit(self):
+        child = create_category(self.db, {"name": "虚构小类", "parent_id": self.category_id})["id"]
+        target = create_category(self.db, {"name": "虚构新大类"})["id"]
+        update_bill(self.db, self.bill_id, self.expense(category_id=child))
+        before = dict(
+            self.db.connection.execute("SELECT * FROM bills WHERE id=?", (self.bill_id,)).fetchone()
+        )
+        update_category(self.db, self.category_id, {"name": "虚构餐饮", "revision": 1})
+        result = update_category(
+            self.db, child, {"name": "虚构早餐", "parent_id": target, "revision": 1}
+        )
+        self.assertEqual(self.category(child)["parent_name"], "虚构新大类")
+        self.assertEqual(self.category(child)["name"], "虚构早餐")
+        self.assertEqual(self.category(child)["revision"], 2)
+        self.assertTrue(any(c["id"] == child for c in result["categories"]))
+        self.assertEqual(
+            before,
+            dict(
+                self.db.connection.execute(
+                    "SELECT * FROM bills WHERE id=?", (self.bill_id,)
+                ).fetchone()
+            ),
+        )
+        logs = history_rows(self.db.connection)
+        self.assertEqual(logs[0]["entity_table"], "categories")
+        self.assertEqual(logs[0]["before"]["parent_id"], self.category_id)
+        self.assertEqual(logs[0]["after"]["parent_id"], target)
+        self.assertEqual(logs[0]["actor_type"], "user")
+
+    def test_invalid_or_stale_edits_rollback_without_audit(self):
+        child = create_category(self.db, {"name": "虚构小类", "parent_id": self.category_id})["id"]
+        update_category(self.db, self.category_id, {"name": "虚构更新", "revision": 1})
+        before = self.db.connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0]
+        invalid = [
+            (self.category_id, {"name": "过期", "revision": 1}),
+            (self.category_id, {"name": "", "revision": 2}),
+            (self.category_id, {"name": "字" * 41, "revision": 2}),
+            (self.category_id, {"name": "三级", "parent_id": child, "revision": 2}),
+            (child, {"name": "三级", "parent_id": child, "revision": 1}),
+            (child, {"name": "无上级", "parent_id": None, "revision": 1}),
+            (child, {"name": "无效", "parent_id": "missing", "revision": 1}),
+            (child, {"name": "未知", "revision": True}),
+        ]
+        for identifier, payload in invalid:
+            with self.subTest(payload=payload), self.assertRaises(APIError):
+                update_category(self.db, identifier, payload)
+        with self.assertRaises(sqlite3.IntegrityError):
+            update_category(self.db, child, {"name": "其他", "revision": 1})
+        with self.assertRaises(sqlite3.IntegrityError):
+            create_category(self.db, {"name": "虚构更新"})
+        self.assertEqual(
+            self.db.connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0], before
+        )
+
+    def test_delete_empty_root_cascades_children_and_can_recreate_same_names(self):
+        root = create_category(self.db, {"name": "虚构运动"})["id"]
+        child = create_category(self.db, {"name": "虚构游泳", "parent_id": root})["id"]
+        self.assertEqual(category_detail(self.db.connection, root)["child_count"], 1)
+        self.remove(root)
+        self.assertFalse(
+            {root, child}.intersection(c["id"] for c in category_rows(self.db.connection))
+        )
+        self.assertEqual(
+            self.db.connection.execute(
+                "SELECT COUNT(*) FROM categories WHERE id IN (?,?)", (root, child)
+            ).fetchone()[0],
+            2,
+        )
+        with self.assertRaises(APIError):
+            category_spending(self.db.connection, root)
+        with self.assertRaises(APIError):
+            create_category(self.db, {"name": "虚构三级", "parent_id": root})
+        self.assertEqual(create_category(self.db, {"name": "虚构运动"})["id"], root)
+        self.assertEqual(
+            create_category(self.db, {"name": "虚构游泳", "parent_id": root})["id"], child
+        )
+
+    def test_used_root_requires_replacement_and_preserves_locked_and_archived_bills(self):
+        child = create_category(self.db, {"name": "虚构早餐", "parent_id": self.category_id})["id"]
+        target = create_category(self.db, {"name": "虚构食物"})["id"]
+        ids = [r[0] for r in self.db.connection.execute("SELECT id FROM bills ORDER BY paid_at")]
+        update_bill(self.db, ids[0], self.expense(usage_date="2026-11-08"))
+        update_bill(self.db, ids[1], self.expense(category_id=child, personal_base_cents=600))
+        with self.db.batch("user", "fictional", "虚构归档"):
+            self.db.connection.execute(
+                "UPDATE bills SET deleted_at='2026-10-13T00:00:00Z', "
+                "revision=revision+1 WHERE id=?",
+                (ids[1],),
+            )
+        before = {r["id"]: dict(r) for r in self.db.connection.execute("SELECT * FROM bills")}
+        raw = [dict(r) for r in self.db.connection.execute("SELECT * FROM raw_records")]
+        old_history = history_rows(self.db.connection, ids[0])
+        preview = category_detail(self.db.connection, self.category_id)
+        self.assertEqual((preview["bill_count"], preview["archived_bill_count"]), (2, 1))
+        with self.assertRaises(APIError):
+            self.remove(self.category_id)
+        with self.assertRaises(APIError):
+            self.remove(self.category_id, child)
+        self.remove(self.category_id, target)
+        for identifier in ids[:2]:
+            after = dict(
+                self.db.connection.execute(
+                    "SELECT * FROM bills WHERE id=?", (identifier,)
+                ).fetchone()
+            )
+            expected = {
+                **before[identifier],
+                "category_id": target,
+                "revision": before[identifier]["revision"] + 1,
+                "updated_at": after["updated_at"],
+            }
+            self.assertEqual(after, expected)
+        self.assertEqual(
+            raw, [dict(r) for r in self.db.connection.execute("SELECT * FROM raw_records")]
+        )
+        history = history_rows(self.db.connection, ids[0])
+        self.assertEqual(history[1:], old_history)
+        self.assertEqual(history[0]["before"]["category_path"], "餐饮美食")
+        self.assertEqual(history[0]["after"]["category_path"], "虚构食物")
+        self.db.validate()
+
+    def test_delete_child_can_move_to_parent_without_removing_siblings(self):
+        child = create_category(self.db, {"name": "虚构早餐", "parent_id": self.category_id})["id"]
+        sibling = create_category(self.db, {"name": "虚构午餐", "parent_id": self.category_id})[
+            "id"
+        ]
+        update_bill(self.db, self.bill_id, self.expense(category_id=child))
+        self.remove(child, self.category_id)
+        self.assertEqual(
+            bill_detail(self.db.connection, self.bill_id)["bill"]["category_id"], self.category_id
+        )
+        self.assertEqual(self.category(sibling)["parent_id"], self.category_id)
+
+    def test_stale_delete_preview_rejects_changed_bill_and_new_child(self):
+        update_bill(self.db, self.bill_id, self.expense())
+        target = create_category(self.db, {"name": "虚构迁移"})["id"]
+        for change in ("bill", "child"):
+            preview = category_detail(self.db.connection, self.category_id)
+            if change == "bill":
+                update_bill(self.db, self.bill_id, {"revision": 2, "notes": "另一窗口修改"})
+            else:
+                create_category(self.db, {"name": "虚构新小类", "parent_id": self.category_id})
+            before = self.db.connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0]
+            with self.assertRaises(APIError) as raised:
+                delete_category(
+                    self.db,
+                    self.category_id,
+                    {"delete_token": preview["delete_token"], "replacement_id": target},
+                )
+            self.assertEqual(raised.exception.status, 409)
+            self.assertEqual(
+                self.db.connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0], before
+            )
+            self.assertEqual(
+                bill_detail(self.db.connection, self.bill_id)["bill"]["category_id"],
+                self.category_id,
+            )
+
+    def test_category_spending_includes_children_and_all_dates_sorted_by_usage_date(self):
+        child = create_category(self.db, {"name": "虚构早餐", "parent_id": self.category_id})["id"]
+        ids = [r[0] for r in self.db.connection.execute("SELECT id FROM bills ORDER BY paid_at")]
+        update_bill(self.db, ids[0], self.expense(usage_date="2026-11-08"))
+        update_bill(self.db, ids[1], self.expense(category_id=child, personal_base_cents=600))
+        update_bill(self.db, ids[2], self.expense())
+        audits = self.db.connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0]
+        result = category_spending(self.db.connection, self.category_id)
+        self.assertEqual([r["id"] for r in result["records"]], [ids[0], ids[2], ids[1]])
+        self.assertEqual(result["total_cents"], 3000)
+        self.assertEqual(result["records"][0]["effective_usage_date"], "2026-11-08")
+        self.assertEqual(result["records"][0]["counterparty"], "虚构商户")
+        self.assertEqual(
+            [r["id"] for r in category_spending(self.db.connection, child)["records"]], [ids[1]]
+        )
+        self.assertEqual(
+            self.db.connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0], audits
+        )
+        update_bill(
+            self.db,
+            ids[2],
+            {"revision": 2, "inclusion_status": "excluded", "exclusion_reason": "虚构不纳入"},
+        )
+        self.assertEqual(
+            category_spending(self.db.connection, self.category_id)["total_cents"], 1800
+        )
+
+
 class HTTPTests(ReviewFixture):
     def setUp(self):
         super().setUp()
@@ -838,6 +1041,31 @@ class HTTPTests(ReviewFixture):
         self.assertEqual(self.request("/api/categories", {"name": "其他"})[0], 422)
         self.assertEqual(self.request("/api/categories", {"name": "虚构分类"})[0], 200)
         self.assertEqual(self.request("/api/history")[0], 200)
+
+    def test_category_management_endpoints_are_versioned_and_protected(self):
+        endpoint = "/api/categories/" + self.category_id
+        status, _, body = self.request(endpoint)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["bill_count"], 0)
+        self.assertEqual(
+            self.request(
+                endpoint, {"name": "虚构新名称", "revision": 1}, {"X-Accounting-CSRF": ""}
+            )[0],
+            403,
+        )
+        self.assertEqual(self.request(endpoint, {"name": "虚构新名称", "revision": 1})[0], 200)
+        self.assertEqual(self.request(endpoint, {"name": "过期", "revision": 1})[0], 409)
+        self.assertEqual(self.request(endpoint + "/spending")[0], 200)
+        preview = json.loads(self.request(endpoint)[2])
+        payload = {"delete_token": preview["delete_token"]}
+        self.assertEqual(
+            self.request(endpoint + "/delete", payload, {"Origin": "https://untrusted.example"})[0],
+            403,
+        )
+        self.assertEqual(self.request(endpoint + "/delete", payload)[0], 200)
+        self.assertEqual(self.request(endpoint)[0], 404)
+        self.assertEqual(self.request(endpoint + "/spending")[0], 404)
+        self.assertEqual(self.request(endpoint + "/delete")[0], 404)
 
     def test_spending_read_endpoint_validates_month_and_reuses_security(self):
         update_bill(self.db, self.bill_id, self.expense(usage_date="2026-09-11"))

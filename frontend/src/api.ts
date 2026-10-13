@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   categoriesSchema,
+  categoryDetailSchema,
+  categorySpendingSchema,
   detailSchema,
   historySchema,
   listSchema,
@@ -119,4 +121,43 @@ export const api = {
       name,
       parent_id: parent || null,
     }),
+  categoryDetail: (id: string) =>
+    request("/api/categories/" + encodeURIComponent(id), categoryDetailSchema),
+  categorySpending: (id: string) =>
+    request(
+      "/api/categories/" + encodeURIComponent(id) + "/spending",
+      categorySpendingSchema,
+    ),
+  updateCategory: (
+    id: string,
+    name: string,
+    parent: string,
+    revision: number,
+    token: string,
+  ) =>
+    request(
+      "/api/categories/" + encodeURIComponent(id),
+      newCategorySchema,
+      token,
+      {
+        name,
+        parent_id: parent || null,
+        revision,
+      },
+    ),
+  deleteCategory: (
+    id: string,
+    deleteToken: string,
+    replacement: string,
+    token: string,
+  ) =>
+    request(
+      "/api/categories/" + encodeURIComponent(id) + "/delete",
+      categoriesSchema,
+      token,
+      {
+        delete_token: deleteToken,
+        replacement_id: replacement || null,
+      },
+    ),
 };

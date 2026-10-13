@@ -12,18 +12,11 @@ def month_dates(month):
     return f"{month}-01", f"{month}-{monthrange(year, number)[1]:02d}"
 
 
-def spending_overview(connection, month=None):
-    if month is None:
-        latest = connection.execute("""
-            SELECT MAX(date(b.paid_at, '+8 hours')) FROM personal_expenses e
-            JOIN bills b ON b.id = e.id
-        """).fetchone()[0]
-        month = (latest or datetime.now(timezone(timedelta(hours=8))).date().isoformat())[:7]
-    start, end = month_dates(month)
-    records = [
+def spending_records(connection, where, values):
+    return [
         dict(row)
         for row in connection.execute(
-            """
+            f"""
             SELECT d.id, d.description, d.counterparty, d.paid_at, d.amount_cents,
                    d.category_id, d.source_provider, c.name category_name,
                    p.name parent_category_name, COALESCE(p.id, c.id) root_category_id,
@@ -32,12 +25,23 @@ def spending_overview(connection, month=None):
             FROM personal_expenses e JOIN bill_details d ON d.id = e.id
             JOIN categories c ON c.id = d.category_id
             LEFT JOIN categories p ON p.id = c.parent_id
-            WHERE e.effective_usage_date BETWEEN ? AND ? AND e.personal_net_cents > 0
+            WHERE e.personal_net_cents > 0 AND {where}
             ORDER BY e.effective_usage_date DESC, d.paid_at DESC, d.id DESC
             """,
-            (start, end),
+            values,
         )
     ]
+
+
+def spending_overview(connection, month=None):
+    if month is None:
+        latest = connection.execute("""
+            SELECT MAX(date(b.paid_at, '+8 hours')) FROM personal_expenses e
+            JOIN bills b ON b.id = e.id
+        """).fetchone()[0]
+        month = (latest or datetime.now(timezone(timedelta(hours=8))).date().isoformat())[:7]
+    start, end = month_dates(month)
+    records = spending_records(connection, "e.effective_usage_date BETWEEN ? AND ?", (start, end))
     days = {
         f"{month}-{day:02d}": {"date": f"{month}-{day:02d}", "amount_cents": 0, "bill_count": 0}
         for day in range(1, int(end[-2:]) + 1)

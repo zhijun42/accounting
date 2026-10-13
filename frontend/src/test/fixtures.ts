@@ -1,9 +1,27 @@
 import type { Bill, BillList, Category, Detail } from "../models";
 
 export const categories: Category[] = [
-  { id: "culture", name: "文化休闲", parent_id: null, parent_name: null },
-  { id: "sport", name: "运动户外", parent_id: null, parent_name: null },
-  { id: "climbing", name: "攀岩", parent_id: "sport", parent_name: "运动户外" },
+  {
+    id: "culture",
+    name: "文化休闲",
+    parent_id: null,
+    parent_name: null,
+    revision: 1,
+  },
+  {
+    id: "sport",
+    name: "运动户外",
+    parent_id: null,
+    parent_name: null,
+    revision: 1,
+  },
+  {
+    id: "climbing",
+    name: "攀岩",
+    parent_id: "sport",
+    parent_name: "运动户外",
+    revision: 1,
+  },
 ];
 export const bill: Bill = {
   id: "fictional-first",

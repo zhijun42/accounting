@@ -57,6 +57,7 @@ export const categorySchema = z.object({
   parent_id: text,
   name: z.string(),
   parent_name: text,
+  revision: integer.positive(),
 });
 export const auditSchema = z.object({
   id: integer,
@@ -157,6 +158,20 @@ export const spendingSchema = z.object({
 });
 export type Spending = z.infer<typeof spendingSchema>;
 export type SpendingRecord = z.infer<typeof spendingRecordSchema>;
+export const categoryDetailSchema = z.object({
+  category: categorySchema,
+  bill_count: integer.nonnegative(),
+  archived_bill_count: integer.nonnegative(),
+  child_count: integer.nonnegative(),
+  delete_token: z.string().length(64),
+});
+export const categorySpendingSchema = z.object({
+  category: categorySchema,
+  records: z.array(spendingRecordSchema),
+  total_cents: integer.nonnegative(),
+});
+export type CategoryDetail = z.infer<typeof categoryDetailSchema>;
+export type CategorySpending = z.infer<typeof categorySpendingSchema>;
 
 export type Kind = z.infer<typeof kindSchema>;
 export type Provider = z.infer<typeof providerSchema>;

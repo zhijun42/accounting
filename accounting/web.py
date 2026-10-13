@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
@@ -12,7 +13,7 @@ import sqlite3
 from .database import Database, json_text, now
 from .ingest import insert
 from .operations import update_bill_fields
-from .spending import spending_overview
+from .spending import spending_overview, spending_records
 
 
 KINDS = {
@@ -378,18 +379,148 @@ def create_category(db, payload):
             ).fetchone()
         ):
             raise APIError(400, "请选择有效的大类")
-        insert(
-            db.connection,
-            "categories",
-            {
-                "id": identifier,
-                "parent_id": parent_id,
-                "name": name,
-                "created_at": timestamp,
-                "updated_at": timestamp,
-            },
-        )
+        archived = db.connection.execute(
+            "SELECT id, revision FROM categories WHERE name = ? COLLATE NOCASE "
+            "AND parent_id IS ? AND is_active = 0",
+            (name, parent_id),
+        ).fetchone()
+        if archived:
+            identifier = archived["id"]
+            db.connection.execute(
+                "UPDATE categories SET is_active=1, updated_at=?, revision=revision+1 WHERE id=?",
+                (timestamp, identifier),
+            )
+        else:
+            insert(
+                db.connection,
+                "categories",
+                {
+                    "id": identifier,
+                    "parent_id": parent_id,
+                    "name": name,
+                    "created_at": timestamp,
+                    "updated_at": timestamp,
+                },
+            )
     return {"id": identifier, "categories": category_rows(db.connection)}
+
+
+def active_category(connection, identifier):
+    row = connection.execute(
+        "SELECT c.*, p.name parent_name FROM categories c "
+        "LEFT JOIN categories p ON p.id=c.parent_id WHERE c.id=? AND c.is_active=1",
+        (identifier,),
+    ).fetchone()
+    if row is None:
+        raise APIError(404, "找不到这个分类，请刷新分类列表")
+    return dict(row)
+
+
+def category_deletion_state(connection, identifier):
+    categories = [
+        dict(row)
+        for row in connection.execute(
+            "SELECT * FROM categories WHERE id=? OR parent_id=? ORDER BY id",
+            (identifier, identifier),
+        )
+    ]
+    bills = [
+        dict(row)
+        for row in connection.execute(
+            "SELECT b.id, b.revision, b.deleted_at FROM bills b JOIN categories c "
+            "ON c.id=b.category_id WHERE c.id=? OR c.parent_id=? ORDER BY b.id",
+            (identifier, identifier),
+        )
+    ]
+    # Include bill versions and the whole subtree so a stale preview cannot move unseen records.
+    token = sha256(json_text([categories, bills]).encode()).hexdigest()
+    return categories, bills, token
+
+
+def category_detail(connection, identifier):
+    category = active_category(connection, identifier)
+    categories, bills, token = category_deletion_state(connection, identifier)
+    return {
+        "category": category,
+        "bill_count": len(bills),
+        "archived_bill_count": sum(b["deleted_at"] is not None for b in bills),
+        "child_count": sum(c["id"] != identifier and c["is_active"] for c in categories),
+        "delete_token": token,
+    }
+
+
+def update_category(db, identifier, payload):
+    if set(payload) - {"name", "parent_id", "revision"}:
+        raise APIError(400, "包含不支持的分类字段")
+    name = text(payload.get("name"), 40, "分类名称")
+    revision = integer(payload.get("revision"), 1, 2**53 - 1, "分类版本")
+    if not name:
+        raise APIError(400, "请填写分类名称")
+    with db.batch("user", "local-review-ui", "本人编辑消费分类", [{"category_id": identifier}]):
+        old = active_category(db.connection, identifier)
+        if old["revision"] != revision:
+            raise APIError(409, "这个分类已被修改，请刷新分类列表后重试")
+        parent = text(payload.get("parent_id", old["parent_id"]), 100, "上级分类", nullable=True)
+        if old["parent_id"] is None and parent is not None:
+            raise APIError(400, "大类不能改为小类；请直接编辑它的细分分类")
+        if old["parent_id"] is not None and parent is None:
+            raise APIError(400, "请为小类选择所属大类")
+        if parent and active_category(db.connection, parent)["parent_id"] is not None:
+            raise APIError(400, "小类只能属于一个有效的大类")
+        if old["name"] != name or old["parent_id"] != parent:
+            db.connection.execute(
+                "UPDATE categories SET name=?, parent_id=?, updated_at=?, revision=revision+1 "
+                "WHERE id=?",
+                (name, parent, now(), identifier),
+            )
+    return {"id": identifier, "categories": category_rows(db.connection)}
+
+
+def delete_category(db, identifier, payload):
+    if set(payload) - {"delete_token", "replacement_id"}:
+        raise APIError(400, "包含不支持的删除字段")
+    token = text(payload.get("delete_token"), 64, "删除预览版本")
+    replacement = text(payload.get("replacement_id"), 100, "迁移分类", nullable=True)
+    with db.batch(
+        "user",
+        "local-review-ui",
+        "本人删除分类并迁移其账单",
+        [{"category_id": identifier, "replacement_id": replacement}],
+    ):
+        active_category(db.connection, identifier)
+        categories, bills, current_token = category_deletion_state(db.connection, identifier)
+        if token != current_token:
+            raise APIError(409, "分类或关联账单已变化，请重新打开删除窗口核对")
+        if bills and not replacement:
+            raise APIError(400, "请先选择这些账单要迁移到的分类")
+        if replacement:
+            active_category(db.connection, replacement)
+            if replacement in {c["id"] for c in categories}:
+                raise APIError(400, "不能迁移到即将删除的分类或它的小类")
+        for bill in bills:
+            # Archived bills retain a valid classification too, without losing their archive state.
+            db.connection.execute(
+                "UPDATE bills SET category_id=?, updated_at=?, revision=revision+1 WHERE id=?",
+                (replacement, now(), bill["id"]),
+            )
+        for category in categories:
+            if category["is_active"]:
+                db.connection.execute(
+                    "UPDATE categories SET is_active=0, updated_at=?, revision=revision+1 "
+                    "WHERE id=?",
+                    (now(), category["id"]),
+                )
+    return {"categories": category_rows(db.connection)}
+
+
+def category_spending(connection, identifier):
+    category = active_category(connection, identifier)
+    records = spending_records(connection, "(c.id=? OR c.parent_id=?)", (identifier, identifier))
+    return {
+        "category": category,
+        "records": records,
+        "total_cents": sum(r["personal_net_cents"] for r in records),
+    }
 
 
 class LocalServer(ThreadingHTTPServer):
@@ -504,6 +635,23 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif write and path == "/api/categories":
                 result = create_category(db, payload)
+            elif path.startswith("/api/categories/"):
+                parts = path.removeprefix("/api/categories/").split("/")
+                if len(parts) == 1:
+                    if not write:
+                        db.connection.execute("BEGIN")
+                    result = (
+                        update_category(db, parts[0], payload)
+                        if write
+                        else category_detail(db.connection, parts[0])
+                    )
+                elif len(parts) == 2 and parts[1] == "delete" and write:
+                    result = delete_category(db, parts[0], payload)
+                elif len(parts) == 2 and parts[1] == "spending" and not write:
+                    db.connection.execute("BEGIN")
+                    result = category_spending(db.connection, parts[0])
+                else:
+                    raise APIError(404, "分类接口不存在")
             else:
                 raise APIError(404, "页面或接口不存在")
             self.respond(200, result)

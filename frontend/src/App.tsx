@@ -12,7 +12,8 @@ import type {
   View,
 } from "./models";
 import { BillList, statuses } from "./components/BillList";
-import { CategoryDialog, CategoryManager } from "./components/CategoryDialog";
+import { CategoryDialog } from "./components/CategoryDialog";
+import { CategoryManager } from "./components/CategoryManager";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { SpendingOverview } from "./components/SpendingOverview";
 import { History } from "./components/shared";
@@ -193,7 +194,7 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
     } catch (error) {
       if (request === detailSequence.current) {
         setNotice(errorMessage(error));
-        if (view === "overview") setOpen(false);
+        if (view !== "bills") setOpen(false);
       }
     }
   }
@@ -237,7 +238,7 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
     setOpen(false);
     setError("");
     setAssigned(null);
-    if (next === "overview") {
+    if (next === "overview" || next === "categories") {
       setDetail(null);
       setLoading(false);
       setOverviewRevision((value) => value + 1);
@@ -271,7 +272,7 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
     try {
       const result = await api.update(id, payload, token);
       markClean();
-      if (view === "overview") {
+      if (view !== "bills") {
         ++detailSequence.current;
         setOpen(false);
         setDetail(null);
@@ -289,7 +290,7 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
         await loadList(filters, next, payload.confirm ? null : result);
       }
       setNotice(
-        payload.confirm && view !== "overview"
+        payload.confirm && view === "bills"
           ? "已确认，人工分类已保护。继续下一笔。"
           : "修改已保存，并记入本地审计历史。",
       );
@@ -319,7 +320,7 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
       assigned={assigned}
       onDirty={markDirty}
       onSave={save}
-      confirmLabel={view === "overview" ? "保存并确认" : "确认并下一笔"}
+      confirmLabel={view === "bills" ? "确认并下一笔" : "保存并确认"}
       onReload={() => {
         if (discardAllowed()) void select(detail.bill.id, true);
       }}
@@ -426,20 +427,6 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
                 onSelect={(id) => void select(id)}
                 onBeforeMonthChange={closeDetail}
               />
-              {open && (
-                <div className="overview-review-panel">
-                  {reviewPanel || (
-                    <aside className="detail-panel" aria-label="逐笔核对">
-                      <div className="detail-heading">
-                        <h2>正在读取消费…</h2>
-                        <button aria-label="关闭核对面板" onClick={closeDetail}>
-                          ×
-                        </button>
-                      </div>
-                    </aside>
-                  )}
-                </div>
-              )}
             </>
           ) : (
             <div className="spending-empty" role={error ? "alert" : "status"}>
@@ -503,8 +490,37 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
         {view === "categories" && (
           <CategoryManager
             categories={categories}
+            token={token}
+            revision={overviewRevision}
+            saving={saving}
+            selectedBill={open ? (detail?.bill.id ?? null) : null}
+            onSelectBill={(id) => void select(id)}
+            onBeforeChange={closeDetail}
+            onBusy={(value) => {
+              busy.current = value;
+              setSaving(value);
+            }}
+            onChanged={(updated, message) => {
+              setCategories(updated);
+              setNotice(message);
+              setOverviewRevision((value) => value + 1);
+            }}
             onAdd={(parent) => setDialog({ parent, assign: false })}
           />
+        )}
+        {(view === "overview" || view === "categories") && open && (
+          <div className="overview-review-panel">
+            {reviewPanel || (
+              <aside className="detail-panel" aria-label="逐笔核对">
+                <div className="detail-heading">
+                  <h2>正在读取消费…</h2>
+                  <button aria-label="关闭核对面板" onClick={closeDetail}>
+                    ×
+                  </button>
+                </div>
+              </aside>
+            )}
+          </div>
         )}
         {view === "history" && (
           <section id="history-view">

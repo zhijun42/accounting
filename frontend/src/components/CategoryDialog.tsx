@@ -9,6 +9,7 @@ type Props = {
   onClose: () => void;
   onCreated: (id: string, categories: Category[]) => void;
   onBusy: (busy: boolean) => void;
+  category?: Category;
 };
 
 export function CategoryDialog({
@@ -18,9 +19,10 @@ export function CategoryDialog({
   onClose,
   onCreated,
   onBusy,
+  category,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(category?.name ?? "");
   const [root, setRoot] = useState(parent);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -43,8 +45,16 @@ export function CategoryDialog({
           setBusy(true);
           onBusy(true);
           setError("");
-          void api
-            .createCategory(name.trim(), root, token)
+          const save = category
+            ? api.updateCategory(
+                category.id,
+                name.trim(),
+                root,
+                category.revision,
+                token,
+              )
+            : api.createCategory(name.trim(), root, token);
+          void save
             .then((result) => onCreated(result.id, result.categories))
             .catch((error) => setError(errorMessage(error)))
             .finally(() => {
@@ -55,17 +65,26 @@ export function CategoryDialog({
       >
         <div className="dialog-heading">
           <div className="eyebrow">MAKE IT YOURS</div>
-          <h2 id="category-title">添加一个生活分类</h2>
-          <p>可以是新的大类，也可以更具体一点。</p>
+          <h2 id="category-title">
+            {category ? "编辑生活分类" : "添加一个生活分类"}
+          </h2>
+          <p>
+            {category
+              ? "修改名称不会丢失账单；小类可调整所属大类。"
+              : "可以是新的大类，也可以更具体一点。"}
+          </p>
         </div>
         <fieldset disabled={busy}>
           <label htmlFor="category-parent">所属大类</label>
           <select
             id="category-parent"
             value={root}
+            disabled={category?.parent_id === null}
             onChange={(event) => setRoot(event.target.value)}
           >
-            <option value="">新的大类（无上级）</option>
+            {!category?.parent_id && (
+              <option value="">新的大类（无上级）</option>
+            )}
             {categories
               .filter((item) => !item.parent_id)
               .map((item) => (
@@ -102,61 +121,11 @@ export function CategoryDialog({
               取消
             </button>
             <button type="submit" className="primary-button">
-              {busy ? "正在添加…" : "添加分类"}
+              {busy ? "正在保存…" : category ? "保存分类" : "添加分类"}
             </button>
           </div>
         </fieldset>
       </form>
     </dialog>
-  );
-}
-
-export function CategoryManager({
-  categories,
-  onAdd,
-}: {
-  categories: Category[];
-  onAdd: (parent: string) => void;
-}) {
-  return (
-    <section id="categories-view">
-      <div className="view-toolbar">
-        <div>
-          <h2>生活的分类，由你定义</h2>
-          <p>支持大类与一级小类，没有“其他”。添加分类不会自动修改账单。</p>
-        </div>
-        <button className="primary-button" onClick={() => onAdd("")}>
-          ＋ 添加大类
-        </button>
-      </div>
-      <div className="category-grid">
-        {categories
-          .filter((item) => !item.parent_id)
-          .map((root) => {
-            const children = categories.filter(
-              (item) => item.parent_id === root.id,
-            );
-            return (
-              <article className="category-card" key={root.id}>
-                <h3>{root.name}</h3>
-                <div className="category-children">
-                  {children.length ? (
-                    children.map((child) => (
-                      <span className="category-child" key={child.id}>
-                        {child.name}
-                      </span>
-                    ))
-                  ) : (
-                    <p>还没有细分小类</p>
-                  )}
-                </div>
-                <button className="text-button" onClick={() => onAdd(root.id)}>
-                  ＋ 添加小类
-                </button>
-              </article>
-            );
-          })}
-      </div>
-    </section>
   );
 }

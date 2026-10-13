@@ -25,18 +25,20 @@ function shiftedMonth(month: string, offset: number): string {
   return value.toISOString().slice(0, 7);
 }
 
-function SpendingRecords({
+export function SpendingRecords({
   records,
   onSelect,
   disabled,
   selected,
   defaultSort = "date",
+  emptyMessage = "这一天没有已确认的消费。",
 }: {
   records: SpendingRecord[];
   onSelect: (id: string) => void;
   disabled: boolean;
   selected: string | null;
   defaultSort?: "date" | "amount";
+  emptyMessage?: string;
 }) {
   const [page, setPage] = useState(1);
   const [input, setInput] = useState("1");
@@ -148,9 +150,7 @@ function SpendingRecords({
               ))}
           </tbody>
         </table>
-        {!records.length && (
-          <p className="spending-empty">这一天没有已确认的消费。</p>
-        )}
+        {!records.length && <p className="spending-empty">{emptyMessage}</p>}
       </div>
       {pages > 1 && (
         <footer className="pagination">
