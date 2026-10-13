@@ -110,6 +110,53 @@ export const categoriesSchema = z.object({
 });
 export const newCategorySchema = categoriesSchema.extend({ id: z.string() });
 export const historySchema = z.object({ items: z.array(auditSchema) });
+export const spendingRecordSchema = billSchema
+  .pick({
+    id: true,
+    description: true,
+    counterparty: true,
+    paid_at: true,
+    amount_cents: true,
+    category_id: true,
+    source_provider: true,
+    effective_usage_date: true,
+  })
+  .extend({
+    category_name: z.string(),
+    parent_category_name: text,
+    root_category_id: z.string(),
+    root_category_name: z.string(),
+    usage_date_source: z.enum(["manual", "payment_default"]),
+    personal_net_cents: integer.positive(),
+  });
+const spendingGroupSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  amount_cents: integer.nonnegative(),
+  bill_count: integer.nonnegative(),
+});
+export const spendingSchema = z.object({
+  month: z.string().regex(/^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/),
+  total_cents: integer.nonnegative(),
+  bill_count: integer.nonnegative(),
+  manual_date_count: integer.nonnegative(),
+  payment_date_count: integer.nonnegative(),
+  unconfirmed_count: integer.nonnegative(),
+  unallocated_refund_count: integer.nonnegative(),
+  days: z.array(
+    z.object({
+      date: z.string(),
+      amount_cents: integer.nonnegative(),
+      bill_count: integer.nonnegative(),
+    }),
+  ),
+  categories: z.array(
+    spendingGroupSchema.extend({ children: z.array(spendingGroupSchema) }),
+  ),
+  records: z.array(spendingRecordSchema),
+});
+export type Spending = z.infer<typeof spendingSchema>;
+export type SpendingRecord = z.infer<typeof spendingRecordSchema>;
 
 export type Kind = z.infer<typeof kindSchema>;
 export type Provider = z.infer<typeof providerSchema>;
@@ -124,7 +171,7 @@ export type Audit = z.infer<typeof auditSchema>;
 export type Source = z.infer<typeof sourceSchema>;
 export type Status =
   "all" | "ai_reviewed_pending" | "ai_unreviewed_pending" | "confirmed";
-export type View = "bills" | "categories" | "history";
+export type View = "overview" | "bills" | "categories" | "history";
 export type Filters = {
   status: Status;
   period: string;

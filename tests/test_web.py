@@ -839,6 +839,20 @@ class HTTPTests(ReviewFixture):
         self.assertEqual(self.request("/api/categories", {"name": "虚构分类"})[0], 200)
         self.assertEqual(self.request("/api/history")[0], 200)
 
+    def test_spending_read_endpoint_validates_month_and_reuses_security(self):
+        update_bill(self.db, self.bill_id, self.expense(usage_date="2026-09-11"))
+        status, _, body = self.request("/api/spending?month=2026-09")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data["total_cents"], 1200)
+        self.assertEqual(data["records"][0]["effective_usage_date"], "2026-09-11")
+        self.assertNotIn("payload", data["records"][0])
+        self.assertEqual(self.request("/api/spending?month=invalid")[0], 400)
+        self.assertEqual(self.request("/api/spending", {})[0], 404)
+        self.assertEqual(
+            self.request("/api/spending", headers={"Origin": "https://evil.example"})[0], 403
+        )
+
     def test_http_ai_review_filter_and_detail_agree(self):
         with self.db.batch("ai", "fictional-reviewer", "虚构逐笔判断") as batch_id:
             add_item(self.db, self.bill_id, "nature", "虚构用途待本人核对", None, [], batch_id)

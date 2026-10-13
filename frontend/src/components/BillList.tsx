@@ -265,9 +265,12 @@ export function BillList({
                       <div className="bill-description" title={description}>
                         {description}
                       </div>
-                      <div className="bill-meta">
+                      <div
+                        className="bill-meta"
+                        title={bill.counterparty || "商铺未提供"}
+                      >
                         {dateText(bill.paid_at)} ·{" "}
-                        {bill.counterparty || kinds[bill.kind]}
+                        {bill.counterparty || "商铺未提供"}
                       </div>
                     </td>
                     <td>

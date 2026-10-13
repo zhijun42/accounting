@@ -38,6 +38,12 @@ it("keeps previous and next navigation without a jump button", () => {
   expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled();
 });
+it("keeps the merchant below each bill title", () => {
+  setup();
+  expect(screen.getByRole("row", { name: /虚构第二笔，/ })).toHaveTextContent(
+    "2026/08/01 · 虚构商户",
+  );
+});
 
 it.each(["", "0", "-1", "12", "1.5", "999999999999999999999"])(
   "rejects invalid page %j without dispatching a list request",

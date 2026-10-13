@@ -7,10 +7,14 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import { App } from "../App";
+import { App as AccountingApp } from "../App";
 import { api } from "../api";
 import type { BillList } from "../models";
 import { bill, categories, detailFor, listFor } from "./fixtures";
+
+function App() {
+  return <AccountingApp initialView="bills" />;
+}
 
 beforeEach(() => {
   vi.spyOn(api, "session").mockResolvedValue({

@@ -1,6 +1,32 @@
 import { expect, it, vi } from "vitest";
 import { api, APIError } from "../api";
 import { bill, detailFor, listFor } from "./fixtures";
+import { spendingFor } from "./spendingFixtures";
+
+it("requests a usage-date spending month and validates money and date provenance", async () => {
+  const data = spendingFor();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify(data)))
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ ...data, total_cents: Number.MAX_SAFE_INTEGER + 1 }),
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ...data,
+          records: [{ ...data.records[0], usage_date_source: "guessed" }],
+        }),
+      ),
+    );
+  vi.stubGlobal("fetch", fetch);
+  expect(await api.spending("2026-09")).toEqual(data);
+  expect(fetch.mock.calls[0]?.[0]).toBe("/api/spending?month=2026-09");
+  await expect(api.spending()).rejects.toThrow("接口数据与界面类型不一致");
+  await expect(api.spending()).rejects.toThrow("接口数据与界面类型不一致");
+});
 
 it("rejects successful HTTP responses that do not satisfy runtime types", async () => {
   vi.stubGlobal(

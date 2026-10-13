@@ -6,6 +6,7 @@ import {
   listSchema,
   newCategorySchema,
   sessionSchema,
+  spendingSchema,
 } from "./models";
 import type { BillUpdate, Filters } from "./models";
 
@@ -82,6 +83,11 @@ export function dateRange(period: string): [string, string] {
 }
 
 export const api = {
+  spending: (month?: string) =>
+    request(
+      "/api/spending" + (month ? "?" + new URLSearchParams({ month }) : ""),
+      spendingSchema,
+    ),
   session: () => request("/api/session", sessionSchema),
   categories: () => request("/api/categories", categoriesSchema),
   history: () => request("/api/history", historySchema),

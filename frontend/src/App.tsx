@@ -14,6 +14,7 @@ import type {
 import { BillList, statuses } from "./components/BillList";
 import { CategoryDialog, CategoryManager } from "./components/CategoryDialog";
 import { ReviewPanel } from "./components/ReviewPanel";
+import { SpendingOverview } from "./components/SpendingOverview";
 import { History } from "./components/shared";
 
 const initialFilters: Filters = {
@@ -31,13 +32,15 @@ type SearchOrigin = {
   scrollTop: number;
 };
 const headings: Record<View, [string, string]> = {
+  overview: ["消费概览", "按使用日期，认识每个月的生活"],
   bills: ["账单核对", "按支付日期浏览 · 跨平台记录可能重复，核对后再统计"],
   categories: ["分类管理", "自定义大类与小类"],
   history: ["修改记录", "查看修改前后、执行者与理由"],
 };
 
-export function App() {
-  const [view, setView] = useState<View>("bills");
+export function App({ initialView = "overview" }: { initialView?: View }) {
+  const [view, setView] = useState<View>(initialView);
+  const [overviewRevision, setOverviewRevision] = useState(0);
   const [filters, setFilters] = useState(initialFilters);
   const [list, setList] = useState<List | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -77,6 +80,7 @@ export function App() {
       next: Filters,
       prefer: string | null = null,
       preserved: Detail | null = null,
+      chooseDetail = true,
     ) => {
       const request = ++sequence.current;
       ++detailSequence.current;
@@ -93,9 +97,10 @@ export function App() {
         if (request !== sequence.current) return null;
         setFilters(next);
         setList(result);
-        const id =
-          result.items.find((item) => item.id === prefer)?.id ??
-          result.items[0]?.id;
+        const id = chooseDetail
+          ? (result.items.find((item) => item.id === prefer)?.id ??
+            result.items[0]?.id)
+          : null;
         const selected = id
           ? preserved?.bill.id === id
             ? preserved
@@ -131,14 +136,14 @@ export function App() {
       if (request !== sequence.current) return;
       setToken(session.csrf_token);
       setCategories(result.categories);
-      await loadList(initialFilters);
+      await loadList(initialFilters, null, null, initialView === "bills");
     } catch (error) {
       if (request === sequence.current) {
         setError(errorMessage(error));
         setLoading(false);
       }
     }
-  }, [loadList]);
+  }, [loadList, initialView]);
   useEffect(() => {
     void boot();
     return () => {
@@ -186,7 +191,10 @@ export function App() {
         markClean();
       }
     } catch (error) {
-      if (request === detailSequence.current) setNotice(errorMessage(error));
+      if (request === detailSequence.current) {
+        setNotice(errorMessage(error));
+        if (view === "overview") setOpen(false);
+      }
     }
   }
   function changeFilters(next: Filters) {
@@ -229,6 +237,11 @@ export function App() {
     setOpen(false);
     setError("");
     setAssigned(null);
+    if (next === "overview") {
+      setDetail(null);
+      setLoading(false);
+      setOverviewRevision((value) => value + 1);
+    }
     if (next === "bills") {
       const updated = { ...filters, status, page: 1 };
       setFilters(updated);
@@ -258,10 +271,25 @@ export function App() {
     try {
       const result = await api.update(id, payload, token);
       markClean();
-      setDetail(result);
-      await loadList(filters, next, payload.confirm ? null : result);
+      if (view === "overview") {
+        ++detailSequence.current;
+        setOpen(false);
+        setDetail(null);
+        setAssigned(null);
+        setOverviewRevision((value) => value + 1);
+        // A successful save must stay successful if refreshing sidebar counts fails.
+        try {
+          setList(await api.list(filters));
+        } catch {
+          setNotice("修改已保存，侧栏计数刷新失败；可稍后刷新。");
+          return;
+        }
+      } else {
+        setDetail(result);
+        await loadList(filters, next, payload.confirm ? null : result);
+      }
       setNotice(
-        payload.confirm
+        payload.confirm && view !== "overview"
           ? "已确认，人工分类已保护。继续下一笔。"
           : "修改已保存，并记入本地审计历史。",
       );
@@ -272,6 +300,33 @@ export function App() {
   }
   const summary = list?.summary;
   const [title, subtitle] = headings[view];
+  function closeDetail() {
+    if (!discardAllowed()) return false;
+    setOpen(false);
+    setDetail(null);
+    setAssigned(null);
+    ++detailSequence.current;
+    return true;
+  }
+  const reviewPanel = detail && (
+    <ReviewPanel
+      key={`${detail.bill.id}:${detail.bill.revision}`}
+      detail={detail}
+      categories={categories}
+      open={open}
+      saving={saving}
+      dirty={dirty}
+      assigned={assigned}
+      onDirty={markDirty}
+      onSave={save}
+      confirmLabel={view === "overview" ? "保存并确认" : "确认并下一笔"}
+      onReload={() => {
+        if (discardAllowed()) void select(detail.bill.id, true);
+      }}
+      onClose={closeDetail}
+      onAddCategory={(parent) => setDialog({ parent, assign: true })}
+    />
+  );
   return (
     <>
       <aside className="sidebar">
@@ -281,13 +336,20 @@ export function App() {
           aria-label="生活账本首页"
           onClick={(event) => {
             event.preventDefault();
-            void navigate("bills", "all");
+            void navigate("overview");
           }}
         >
           <span className="brand-mark">账</span>
         </a>
         <div className="nav-label">我的账本</div>
         <nav aria-label="主导航">
+          <button
+            className={`nav-item${view === "overview" ? " active" : ""}`}
+            disabled={saving}
+            onClick={() => void navigate("overview")}
+          >
+            <span>◴</span>消费概览
+          </button>
           {(
             [
               "all",
@@ -346,7 +408,7 @@ export function App() {
         </nav>
       </aside>
       <main
-        className={`workspace${view === "bills" ? " workspace-bills" : ""}`}
+        className={`workspace${view === "bills" ? " workspace-bills" : view === "overview" ? " workspace-overview" : ""}`}
       >
         <header className="page-header">
           <div>
@@ -354,6 +416,44 @@ export function App() {
             <p>{subtitle}</p>
           </div>
         </header>
+        {view === "overview" &&
+          (token ? (
+            <>
+              <SpendingOverview
+                revision={overviewRevision}
+                saving={saving}
+                selected={open ? (detail?.bill.id ?? null) : null}
+                onSelect={(id) => void select(id)}
+                onBeforeMonthChange={closeDetail}
+              />
+              {open && (
+                <div className="overview-review-panel">
+                  {reviewPanel || (
+                    <aside className="detail-panel" aria-label="逐笔核对">
+                      <div className="detail-heading">
+                        <h2>正在读取消费…</h2>
+                        <button aria-label="关闭核对面板" onClick={closeDetail}>
+                          ×
+                        </button>
+                      </div>
+                    </aside>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="spending-empty" role={error ? "alert" : "status"}>
+              {error || "正在连接本地账本…"}
+              {error && (
+                <button
+                  className="secondary-button"
+                  onClick={() => void boot()}
+                >
+                  重试
+                </button>
+              )}
+            </div>
+          ))}
         {view === "bills" && (
           <section id="bills-view">
             <div className="review-layout">
@@ -378,32 +478,7 @@ export function App() {
                   }
                 }}
               />
-              {detail ? (
-                <ReviewPanel
-                  key={`${detail.bill.id}:${detail.bill.revision}`}
-                  detail={detail}
-                  categories={categories}
-                  open={open}
-                  saving={saving}
-                  dirty={dirty}
-                  assigned={assigned}
-                  onDirty={markDirty}
-                  onSave={save}
-                  onReload={() => {
-                    if (discardAllowed()) void select(detail.bill.id, true);
-                  }}
-                  onClose={() => {
-                    if (discardAllowed()) {
-                      setOpen(false);
-                      setDetail(null);
-                      ++detailSequence.current;
-                    }
-                  }}
-                  onAddCategory={(parent) =>
-                    setDialog({ parent, assign: true })
-                  }
-                />
-              ) : (
+              {reviewPanel || (
                 <aside className="detail-panel" aria-label="逐笔核对">
                   <div className="detail-empty">
                     <div className="empty-symbol">▤</div>

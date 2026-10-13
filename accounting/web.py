@@ -12,6 +12,7 @@ import sqlite3
 from .database import Database, json_text, now
 from .ingest import insert
 from .operations import update_bill_fields
+from .spending import spending_overview
 
 
 KINDS = {
@@ -487,6 +488,9 @@ class Handler(BaseHTTPRequestHandler):
             }
             if not write and path == "/api/bills":
                 result = list_bills(db.connection, parameters)
+            elif not write and path == "/api/spending":
+                db.connection.execute("BEGIN")
+                result = spending_overview(db.connection, parameters.get("month"))
             elif not write and path == "/api/categories":
                 result = {"categories": category_rows(db.connection)}
             elif not write and path == "/api/history":

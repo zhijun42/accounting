@@ -43,6 +43,7 @@ type Props = {
   saving: boolean;
   dirty: boolean;
   assigned: string | null;
+  confirmLabel?: string;
   onDirty: () => void;
   onSave: (payload: BillUpdate) => Promise<void>;
   onReload: () => void;
@@ -57,6 +58,7 @@ export function ReviewPanel({
   saving,
   dirty,
   assigned,
+  confirmLabel = "确认并下一笔",
   onDirty,
   onSave,
   onReload,
@@ -168,6 +170,8 @@ export function ReviewPanel({
         </h3>
         <p className="detail-date">
           {dateText(bill.paid_at, true)} · {directions[bill.direction]}
+          {" · "}
+          {bill.counterparty || "商铺未提供"}
         </p>
         <div className="source-hint">
           平台原分类：<strong>{bill.original_category || "未提供"}</strong>
@@ -397,7 +401,8 @@ export function ReviewPanel({
                 className="primary-button"
                 onClick={() => void save(true)}
               >
-                确认并下一笔 →
+                {confirmLabel}
+                {confirmLabel === "确认并下一笔" ? " →" : ""}
               </button>
             </div>
             <p className="save-hint">
