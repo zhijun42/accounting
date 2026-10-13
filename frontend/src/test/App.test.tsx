@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import { App as AccountingApp } from "../App";
+import { TestApp as AccountingApp } from "./renderApp";
 import { api } from "../api";
 import type { BillList } from "../models";
 import { bill, categories, detailFor, listFor } from "./fixtures";

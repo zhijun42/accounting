@@ -134,6 +134,7 @@ export function ReviewPanel({
     <aside
       ref={panel}
       id="detail-panel"
+      data-scroll-key="review-panel"
       className={`detail-panel${open ? " open" : ""}`}
       aria-label="逐笔核对"
       aria-busy={saving}

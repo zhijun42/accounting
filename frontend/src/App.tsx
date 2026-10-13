@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useBlocker, useLocation, useNavigate } from "react-router";
 import { api, errorMessage } from "./api";
 import { count } from "./format";
 import type {
@@ -17,17 +18,16 @@ import { CategoryManager } from "./components/CategoryManager";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { SpendingOverview } from "./components/SpendingOverview";
 import { History } from "./components/shared";
+import { parseRoute, routeURL, RouteContext } from "./routing";
+import type { RouteOptions, RouteState } from "./routing";
+import {
+  rememberedSelection,
+  saveScroll,
+  useHistoryScroll,
+} from "./historyScroll";
 
-const initialFilters: Filters = {
-  status: "all",
-  period: "scope",
-  provider: "all",
-  kind: "all",
-  category: "all",
-  q: "",
-  page: 1,
-};
 type SearchOrigin = {
+  key: string;
   filters: Filters;
   selected: string | null;
   scrollTop: number;
@@ -39,10 +39,20 @@ const headings: Record<View, [string, string]> = {
   history: ["修改记录", "查看修改前后、执行者与理由"],
 };
 
-export function App({ initialView = "overview" }: { initialView?: View }) {
-  const [view, setView] = useState<View>(initialView);
+export function App() {
+  const location = useLocation();
+  const routerNavigate = useNavigate();
+  const route = useMemo(
+    () => parseRoute(location.pathname, location.search),
+    [location.pathname, location.search],
+  );
+  const routeRef = useRef(route);
+  const locationRef = useRef(location);
+  routeRef.current = route;
+  locationRef.current = location;
+  const [view, setView] = useState<View>(route.view);
   const [overviewRevision, setOverviewRevision] = useState(0);
-  const [filters, setFilters] = useState(initialFilters);
+  const [filters, setFilters] = useState(route.filters);
   const [list, setList] = useState<List | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -67,14 +77,111 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
   const detailSequence = useRef(0);
   const busy = useRef(false);
   const modified = useRef(false);
+  const modalModified = useRef(false);
+  const markModalDirty = useCallback((value: boolean) => {
+    modalModified.current = value;
+  }, []);
+  const bypass = useRef(false);
+  const appliedRoute = useRef<RouteState | null>(null);
+  const bootPending = useRef(false);
+  const [initialized, setInitialized] = useState(false);
+  const [contentReady, setContentReady] = useState({ key: "", ready: false });
+  const contentKey = `${route.view}:${route.month ?? ""}:${route.categoryId ?? ""}`;
+  const onContentReady = useCallback(
+    (ready: boolean) => setContentReady({ key: contentKey, ready }),
+    [contentKey],
+  );
+  const expectedDetail =
+    route.billId ??
+    (route.view === "bills" ? rememberedSelection(location.key) : null);
+  useHistoryScroll(
+    initialized &&
+      !loading &&
+      view === route.view &&
+      JSON.stringify(filters) === JSON.stringify(route.filters) &&
+      (!expectedDetail || detail?.bill.id === expectedDetail) &&
+      (view === "bills" ||
+        view === "history" ||
+        (contentReady.key === contentKey && contentReady.ready)),
+  );
   const markDirty = useCallback(() => {
     modified.current = true;
     setDirty(true);
   }, []);
   const markClean = useCallback(() => {
     modified.current = false;
+    modalModified.current = false;
     setDirty(false);
   }, []);
+  const blocker = useBlocker(
+    () =>
+      !bypass.current &&
+      (busy.current || modified.current || modalModified.current),
+  );
+  const handledBlock = useRef<string | null>(null);
+  useEffect(() => {
+    if (blocker.state !== "blocked") {
+      handledBlock.current = null;
+      return;
+    }
+    if (handledBlock.current === blocker.location.key) return;
+    handledBlock.current = blocker.location.key;
+    if (busy.current) {
+      setNotice("正在保存，请稍后再返回。");
+      blocker.reset();
+    } else if (window.confirm("当前还有未保存的修改。放弃修改并继续吗？")) {
+      markClean();
+      blocker.proceed();
+    } else blocker.reset();
+  }, [blocker, markClean]);
+
+  function go(next: RouteState, options: RouteOptions = {}): boolean {
+    if (!options.bypassGuard && !discardAllowed()) return false;
+    const current = locationRef.current;
+    const url = routeURL(next);
+    if (url === current.pathname + current.search) return true;
+    saveScroll(current.key, detail?.bill.id ?? null);
+    const onlyBill =
+      routeURL({ ...next, billId: null }) ===
+      routeURL({ ...routeRef.current, billId: null });
+    const preserve = options.preserveScroll ?? onlyBill;
+    const state = {
+      ...(preserve ? { scrollFrom: options.scrollFrom ?? current.key } : {}),
+      ...(options.resetScroll ? { resetScroll: options.resetScroll } : {}),
+      ...(onlyBill && next.billId
+        ? {
+            billFrom: current.pathname + current.search,
+            billFromKey: current.key,
+          }
+        : {}),
+    };
+    bypass.current = !!options.bypassGuard;
+    routeRef.current = next;
+    void Promise.resolve(
+      routerNavigate(url, { replace: options.replace ?? false, state }),
+    ).finally(() => {
+      bypass.current = false;
+    });
+    return true;
+  }
+  function leaveBill() {
+    const base = routeURL({ ...routeRef.current, billId: null });
+    const origin = locationRef.current.state as {
+      billFrom?: string;
+      billFromKey?: string;
+    } | null;
+    if (origin?.billFrom === base && origin.billFromKey) {
+      saveScroll(origin.billFromKey, null);
+      bypass.current = true;
+      void Promise.resolve(routerNavigate(-1)).finally(() => {
+        bypass.current = false;
+      });
+    } else
+      go(
+        { ...routeRef.current, billId: null },
+        { replace: true, preserveScroll: true, bypassGuard: true },
+      );
+  }
 
   const loadList = useCallback(
     async (
@@ -83,6 +190,7 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
       preserved: Detail | null = null,
       chooseDetail = true,
     ) => {
+      const requestedFilters = JSON.stringify(next);
       const request = ++sequence.current;
       ++detailSequence.current;
       setLoading(true);
@@ -94,13 +202,29 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
         if (next.page > pages) {
           next = { ...next, page: pages };
           result = await api.list(next);
+          if (
+            request === sequence.current &&
+            routeRef.current.view === "bills" &&
+            JSON.stringify(routeRef.current.filters) === requestedFilters
+          ) {
+            bypass.current = true;
+            void Promise.resolve(
+              routerNavigate(routeURL({ ...routeRef.current, filters: next }), {
+                replace: true,
+              }),
+            ).finally(() => {
+              bypass.current = false;
+            });
+          }
         }
         if (request !== sequence.current) return null;
         setFilters(next);
         setList(result);
         const id = chooseDetail
-          ? (result.items.find((item) => item.id === prefer)?.id ??
-            result.items[0]?.id)
+          ? prefer && routeRef.current.billId === prefer
+            ? prefer
+            : (result.items.find((item) => item.id === prefer)?.id ??
+              result.items[0]?.id)
           : null;
         const selected = id
           ? preserved?.bill.id === id
@@ -122,10 +246,11 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
         if (request === sequence.current) setLoading(false);
       }
     },
-    [markClean],
+    [markClean, routerNavigate],
   );
 
   const boot = useCallback(async () => {
+    bootPending.current = true;
     const request = ++sequence.current;
     setLoading(true);
     setError("");
@@ -137,14 +262,29 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
       if (request !== sequence.current) return;
       setToken(session.csrf_token);
       setCategories(result.categories);
-      await loadList(initialFilters, null, null, initialView === "bills");
+      const current = routeRef.current;
+      appliedRoute.current = current;
+      setView(current.view);
+      setFilters(current.filters);
+      await loadList(
+        current.filters,
+        current.billId,
+        null,
+        current.view === "bills",
+      );
+      if (current.billId && current.view !== "bills")
+        await loadDetail(current.billId, true);
+      if (current.view === "history") await loadHistory();
     } catch (error) {
       if (request === sequence.current) {
         setError(errorMessage(error));
         setLoading(false);
       }
+    } finally {
+      bootPending.current = false;
+      setInitialized(true);
     }
-  }, [loadList, initialView]);
+  }, [loadList]);
   useEffect(() => {
     void boot();
     return () => {
@@ -153,8 +293,59 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
     };
   }, [boot]);
   useEffect(() => {
+    if (!route.found) return;
+    const canonical = routeURL(route);
+    if (location.pathname + location.search !== canonical) {
+      bypass.current = true;
+      void Promise.resolve(
+        routerNavigate(canonical, {
+          replace: true,
+          state: { ...location.state, scrollFrom: location.key },
+        }),
+      ).finally(() => {
+        bypass.current = false;
+      });
+    }
+  }, [location, route, routerNavigate]);
+  useEffect(() => {
+    if (!initialized || !token || bootPending.current) return;
+    const previous = appliedRoute.current;
+    if (previous === route) return;
+    appliedRoute.current = route;
+    setDialog(null);
+    const changedView = previous?.view !== route.view;
+    const changedFilters =
+      JSON.stringify(previous?.filters) !== JSON.stringify(route.filters);
+    if (!changedView && !changedFilters && previous?.billId === route.billId)
+      return;
+    ++sequence.current;
+    ++detailSequence.current;
+    setView(route.view);
+    setFilters(route.filters);
+    setAssigned(null);
+    setDialog(null);
+    setError("");
+    markClean();
+    if (route.view === "bills" && (changedView || changedFilters)) {
+      void loadList(
+        route.filters,
+        route.billId ?? rememberedSelection(location.key),
+      );
+    } else if (route.billId) {
+      setLoading(false);
+      void loadDetail(route.billId, true);
+    } else {
+      setOpen(false);
+      setDetail(null);
+      setLoading(false);
+      const restored = rememberedSelection(location.key);
+      if (route.view === "bills" && restored) void loadDetail(restored, true);
+    }
+    if (changedView && route.view === "history") void loadHistory();
+  }, [location.key, route, initialized, token, loadList, markClean]);
+  useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (modified.current || busy.current) {
+      if (modified.current || modalModified.current || busy.current) {
         event.preventDefault();
         event.returnValue = "";
       }
@@ -171,14 +362,14 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
   function discardAllowed(): boolean {
     if (busy.current) return false;
     if (
-      modified.current &&
-      !window.confirm("这笔记录还有未保存的修改。放弃修改并继续吗？")
+      (modified.current || modalModified.current) &&
+      !window.confirm("当前还有未保存的修改。放弃修改并继续吗？")
     )
       return false;
     markClean();
     return true;
   }
-  async function select(id: string, force = false) {
+  async function loadDetail(id: string, force = false) {
     if (!force && !discardAllowed()) return;
     const request = ++detailSequence.current;
     setOpen(true);
@@ -198,31 +389,49 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
       }
     }
   }
+  function select(id: string, force = false) {
+    if (force) {
+      void loadDetail(id);
+      return;
+    }
+    go({ ...routeRef.current, billId: id });
+  }
   function changeFilters(next: Filters) {
-    if (!discardAllowed()) return;
     setScrollRestore(null);
-    setFilters(next);
-    void loadList(next, detail?.bill.id ?? null);
+    go({ ...routeRef.current, filters: next, billId: null });
   }
   function search(query: string, scrollTop: number) {
     if (loading || !discardAllowed()) return;
     setScrollRestore(null);
     if (!searchOrigin && query !== filters.q) {
       setSearchOrigin({
+        key: location.key,
         filters,
         selected: detail?.bill.id ?? null,
         scrollTop,
       });
     }
     const next = { ...filters, q: query, page: 1 };
-    setFilters(next);
-    void loadList(next, detail?.bill.id ?? null);
+    go({ ...routeRef.current, filters: next, billId: null });
   }
   async function returnFromSearch() {
     if (!searchOrigin || loading || !discardAllowed()) return;
     const origin = searchOrigin;
     const restored = await loadList(origin.filters, origin.selected);
-    if (restored) {
+    if (!restored) return;
+    const next = {
+      ...routeRef.current,
+      filters: restored,
+      billId: origin.selected,
+    };
+    appliedRoute.current = next;
+    if (
+      go(next, {
+        preserveScroll: true,
+        scrollFrom: origin.key,
+        resetScroll: restored.page === origin.filters.page ? [] : ["bills"],
+      })
+    ) {
       setScrollRestore({
         top: restored.page === origin.filters.page ? origin.scrollTop : 0,
       });
@@ -230,34 +439,22 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
     }
   }
   async function navigate(next: View, status: Status = filters.status) {
-    if (!discardAllowed()) return;
     setScrollRestore(null);
-    ++sequence.current;
-    ++detailSequence.current;
-    setView(next);
-    setOpen(false);
-    setError("");
-    setAssigned(null);
-    if (next === "overview" || next === "categories") {
-      setDetail(null);
-      setLoading(false);
-      setOverviewRevision((value) => value + 1);
-    }
-    if (next === "bills") {
-      const updated = { ...filters, status, page: 1 };
-      setFilters(updated);
-      await loadList(updated, detail?.bill.id ?? null);
-    } else if (next === "history") {
-      const request = sequence.current;
-      setLoading(true);
-      try {
-        const result = await api.history();
-        if (request === sequence.current) setHistory(result.items);
-      } catch (error) {
-        if (request === sequence.current) setError(errorMessage(error));
-      } finally {
-        if (request === sequence.current) setLoading(false);
-      }
+    go({
+      ...parseRoute(next === "history" ? "/update-history" : "/" + next, ""),
+      filters: { ...filters, status, page: 1 },
+    });
+  }
+  async function loadHistory() {
+    const request = sequence.current;
+    setLoading(true);
+    try {
+      const result = await api.history();
+      if (request === sequence.current) setHistory(result.items);
+    } catch (error) {
+      if (request === sequence.current) setError(errorMessage(error));
+    } finally {
+      if (request === sequence.current) setLoading(false);
     }
   }
   async function save(payload: BillUpdate) {
@@ -278,6 +475,7 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
         setDetail(null);
         setAssigned(null);
         setOverviewRevision((value) => value + 1);
+        leaveBill();
         // A successful save must stay successful if refreshing sidebar counts fails.
         try {
           setList(await api.list(filters));
@@ -288,6 +486,20 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
       } else {
         setDetail(result);
         await loadList(filters, next, payload.confirm ? null : result);
+        if (routeRef.current.billId) {
+          const chosen = payload.confirm
+            ? next
+            : result.bill.kind === "income" ||
+                result.bill.kind === "internal_transfer"
+              ? null
+              : id;
+          appliedRoute.current = { ...routeRef.current, billId: chosen };
+          go(appliedRoute.current, {
+            replace: true,
+            preserveScroll: true,
+            bypassGuard: true,
+          });
+        }
       }
       setNotice(
         payload.confirm && view === "bills"
@@ -303,6 +515,7 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
   const [title, subtitle] = headings[view];
   function closeDetail() {
     if (!discardAllowed()) return false;
+    leaveBill();
     setOpen(false);
     setDetail(null);
     setAssigned(null);
@@ -328,8 +541,15 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
       onAddCategory={(parent) => setDialog({ parent, assign: true })}
     />
   );
+  if (!route.found)
+    return (
+      <main className="workspace">
+        <h1>页面不存在</h1>
+        <a href="/overview">返回消费概览</a>
+      </main>
+    );
   return (
-    <>
+    <RouteContext.Provider value={{ route, go }}>
       <aside className="sidebar">
         <a
           className="brand"
@@ -409,6 +629,7 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
         </nav>
       </aside>
       <main
+        data-scroll-key="workspace"
         className={`workspace${view === "bills" ? " workspace-bills" : view === "overview" ? " workspace-overview" : ""}`}
       >
         <header className="page-header">
@@ -425,7 +646,8 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
                 saving={saving}
                 selected={open ? (detail?.bill.id ?? null) : null}
                 onSelect={(id) => void select(id)}
-                onBeforeMonthChange={closeDetail}
+                onBeforeMonthChange={discardAllowed}
+                onReady={onContentReady}
               />
             </>
           ) : (
@@ -495,7 +717,9 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
             saving={saving}
             selectedBill={open ? (detail?.bill.id ?? null) : null}
             onSelectBill={(id) => void select(id)}
-            onBeforeChange={closeDetail}
+            onBeforeChange={discardAllowed}
+            onDialogDirty={markModalDirty}
+            onReady={onContentReady}
             onBusy={(value) => {
               busy.current = value;
               setSaving(value);
@@ -533,7 +757,9 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
               </div>
               <button
                 className="quiet-button"
-                onClick={() => void navigate("history")}
+                onClick={() => {
+                  if (discardAllowed()) void loadHistory();
+                }}
               >
                 ↻ 刷新
               </button>
@@ -555,6 +781,7 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
           categories={categories}
           parent={dialog.parent}
           token={token}
+          onDirty={markModalDirty}
           onBusy={(value) => {
             busy.current = value;
           }}
@@ -575,6 +802,6 @@ export function App({ initialView = "overview" }: { initialView?: View }) {
           {notice}
         </div>
       )}
-    </>
+    </RouteContext.Provider>
   );
 }

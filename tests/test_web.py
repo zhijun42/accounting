@@ -1016,9 +1016,29 @@ class HTTPTests(ReviewFixture):
             "/src/App.tsx",
             "/data/accounting.sqlite3",
             "/app.js",
+            "/api/missing",
+            "/categories/../../data/accounting.sqlite3",
+            "/categories/unknown/extra",
+            "/history",
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.request(path)[0], 404)
+
+    def test_ui_routes_support_direct_links_and_refresh_without_api_fallback(self):
+        home = self.request("/")[2]
+        for path in (
+            "/overview?month=2026-09&day=21",
+            "/bills?status=confirmed&page=2",
+            "/categories",
+            "/categories/" + self.category_id,
+            "/update-history",
+        ):
+            with self.subTest(path=path):
+                status, headers, body = self.request(path)
+                self.assertEqual(status, 200)
+                self.assertIn("text/html", headers["Content-Type"])
+                self.assertEqual(body, home)
+        self.assertEqual(self.request("/overview", {})[0], 404)
 
     def test_cross_site_and_rebinding_and_missing_token_are_rejected(self):
         for headers in (

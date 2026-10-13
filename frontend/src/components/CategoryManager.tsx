@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
 import { money } from "../format";
 import type { Category, CategorySpending } from "../models";
 import { CategoryDialog } from "./CategoryDialog";
 import { CategoryDeleteDialog } from "./CategoryDeleteDialog";
 import { SpendingRecords } from "./SpendingOverview";
+import { RouteContext } from "../routing";
 
 export function CategoryManager({
   categories,
@@ -17,6 +18,8 @@ export function CategoryManager({
   onBusy,
   onSelectBill,
   onBeforeChange,
+  onReady,
+  onDialogDirty,
 }: {
   categories: Category[];
   token: string;
@@ -28,18 +31,26 @@ export function CategoryManager({
   onBusy: (busy: boolean) => void;
   onSelectBill: (id: string) => void;
   onBeforeChange: () => boolean;
+  onReady?: (ready: boolean) => void;
+  onDialogDirty?: (dirty: boolean) => void;
 }) {
-  const [selected, setSelected] = useState<string | null>(null);
+  const navigation = useContext(RouteContext);
+  const [localSelected, setLocalSelected] = useState<string | null>(null);
+  const selected = navigation ? navigation.route.categoryId : localSelected;
   const [data, setData] = useState<CategorySpending | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState<Category | null>(null);
   const [deleting, setDeleting] = useState<Category | null>(null);
+  useEffect(() => {
+    setEditing(null);
+    setDeleting(null);
+  }, [navigation?.route]);
   const current = categories.find((item) => item.id === selected);
+  const currentData = data?.category.id === current?.id ? data : null;
   useEffect(() => {
     if (!current) {
-      setSelected(null);
       setData(null);
       setLoading(false);
       return;
@@ -62,12 +73,26 @@ export function CategoryManager({
       active = false;
     };
   }, [current, revision, refresh, categories]);
+  useEffect(() => {
+    onReady?.(
+      !loading &&
+        categories.length > 0 &&
+        (!current || !!currentData || !!error),
+    );
+  }, [loading, current, currentData, error, categories, onReady]);
 
   function choose(id: string | null) {
     if (!onBeforeChange()) return;
+    if (navigation)
+      navigation.go({
+        ...navigation.route,
+        categoryId: id,
+        billId: null,
+        records: { page: 1, sort: "amount" },
+      });
+    else setLocalSelected(id);
     setData(null);
     setError("");
-    setSelected(id);
   }
   function actions(category: Category) {
     return (
@@ -110,6 +135,11 @@ export function CategoryManager({
           ＋ 添加大类
         </button>
       </div>
+      {selected && !current && categories.length > 0 && (
+        <p role="alert" className="form-error">
+          这个分类不存在或已被删除。请选择其他分类。
+        </p>
+      )}
       {current ? (
         <div className="category-browser">
           <div className="category-browser-heading">
@@ -129,7 +159,7 @@ export function CategoryManager({
               <p>全部日期 · 已确认个人净消费</p>
             </div>
             <div className="category-browser-tools">
-              {data && <strong>{money(data.total_cents)}</strong>}
+              {currentData && <strong>{money(currentData.total_cents)}</strong>}
               {actions(current)}
               <button
                 className="quiet-button"
@@ -186,11 +216,11 @@ export function CategoryManager({
               </button>
             </p>
           ) : (
-            data && (
+            currentData && (
               <SpendingRecords
                 key={current.id}
                 defaultSort="amount"
-                records={data.records}
+                records={currentData.records}
                 selected={selectedBill}
                 disabled={saving || loading}
                 onSelect={onSelectBill}
@@ -257,6 +287,7 @@ export function CategoryManager({
         <CategoryDialog
           key={editing.id}
           category={editing}
+          onDirty={onDialogDirty}
           parent={editing.parent_id ?? ""}
           categories={categories}
           token={token}
@@ -277,6 +308,11 @@ export function CategoryManager({
           onBusy={onBusy}
           onClose={() => setDeleting(null)}
           onDeleted={(updated) => {
+            if (selected && !updated.some((item) => item.id === selected))
+              navigation?.go(
+                { ...navigation.route, categoryId: null, billId: null },
+                { replace: true, bypassGuard: true },
+              );
             onChanged(updated, "分类已删除，关联账单已迁移，审计历史保留。");
             setDeleting(null);
           }}

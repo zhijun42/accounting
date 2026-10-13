@@ -10,6 +10,7 @@ type Props = {
   onCreated: (id: string, categories: Category[]) => void;
   onBusy: (busy: boolean) => void;
   category?: Category;
+  onDirty?: ((dirty: boolean) => void) | undefined;
 };
 
 export function CategoryDialog({
@@ -20,22 +21,32 @@ export function CategoryDialog({
   onCreated,
   onBusy,
   category,
+  onDirty,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(category?.name ?? "");
   const [root, setRoot] = useState(parent);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const changed = useRef(false);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
+  useEffect(() => () => onDirty?.(false), [onDirty]);
+  function cancel() {
+    if (
+      !busy &&
+      (!changed.current || window.confirm("分类还有未保存的修改。放弃修改吗？"))
+    )
+      onClose();
+  }
   return (
     <dialog
       ref={dialog}
       aria-labelledby="category-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) onClose();
+        cancel();
       }}
     >
       <form
@@ -80,7 +91,11 @@ export function CategoryDialog({
             id="category-parent"
             value={root}
             disabled={category?.parent_id === null}
-            onChange={(event) => setRoot(event.target.value)}
+            onChange={(event) => {
+              setRoot(event.target.value);
+              changed.current = true;
+              onDirty?.(true);
+            }}
           >
             {!category?.parent_id && (
               <option value="">新的大类（无上级）</option>
@@ -97,7 +112,11 @@ export function CategoryDialog({
           <input
             id="category-name"
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              changed.current = true;
+              onDirty?.(true);
+            }}
             required
             maxLength={40}
             placeholder="例如：攀岩、游泳、音乐剧"
@@ -113,11 +132,7 @@ export function CategoryDialog({
             </p>
           )}
           <div className="dialog-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={onClose}
-            >
+            <button type="button" className="secondary-button" onClick={cancel}>
               取消
             </button>
             <button type="submit" className="primary-button">

@@ -191,6 +191,7 @@ export function BillList({
       </div>
       <div
         ref={scroller}
+        data-scroll-key="bills"
         className="table-scroll"
         role="region"
         aria-label="滚动账单记录"

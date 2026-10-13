@@ -3,6 +3,7 @@ import { api, errorMessage } from "../api";
 import { count, money } from "../format";
 import type { Spending, SpendingRecord } from "../models";
 import { SourcePill } from "./shared";
+import { useOverviewNavigation, useRecordNavigation } from "../routing";
 
 const colors = [
   "#2378ee",
@@ -32,6 +33,7 @@ export function SpendingRecords({
   selected,
   defaultSort = "date",
   emptyMessage = "这一天没有已确认的消费。",
+  scope = "category",
 }: {
   records: SpendingRecord[];
   onSelect: (id: string) => void;
@@ -39,10 +41,14 @@ export function SpendingRecords({
   selected: string | null;
   defaultSort?: "date" | "amount";
   emptyMessage?: string;
+  scope?: "daily" | "category";
 }) {
-  const [page, setPage] = useState(1);
-  const [input, setInput] = useState("1");
-  const [sort, setSort] = useState(defaultSort);
+  const {
+    state: { page, sort },
+    change,
+  } = useRecordNavigation(scope, defaultSort);
+  const [input, setInput] = useState(String(page));
+  const setPage = (value: number) => change({ page: value });
   const scroller = useRef<HTMLDivElement>(null);
   const pages = Math.max(1, Math.ceil(records.length / 50));
   const currentPage = Math.min(page, pages);
@@ -56,9 +62,9 @@ export function SpendingRecords({
         a.id.localeCompare(b.id),
   );
   useEffect(() => {
-    setPage(currentPage);
+    if (page !== currentPage) change({ page: currentPage }, true);
     setInput(String(currentPage));
-  }, [currentPage]);
+  }, [currentPage, page]);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [currentPage, sort]);
@@ -71,8 +77,10 @@ export function SpendingRecords({
           value={sort}
           disabled={disabled}
           onChange={(event) => {
-            setSort(event.target.value === "amount" ? "amount" : "date");
-            setPage(1);
+            change({
+              sort: event.target.value === "amount" ? "amount" : "date",
+              page: 1,
+            });
           }}
         >
           <option value="date">按使用日期</option>
@@ -81,6 +89,9 @@ export function SpendingRecords({
       </div>
       <div
         ref={scroller}
+        data-scroll-key={
+          scope === "daily" ? "overview-day" : "category-records"
+        }
         className="table-scroll"
         role="region"
         aria-label="滚动消费明细"
@@ -318,6 +329,7 @@ type Props = {
   selected: string | null;
   onSelect: (id: string) => void;
   onBeforeMonthChange: () => boolean;
+  onReady?: (ready: boolean) => void;
 };
 
 export function SpendingOverview({
@@ -326,20 +338,19 @@ export function SpendingOverview({
   selected,
   onSelect,
   onBeforeMonthChange,
+  onReady,
 }: Props) {
-  const [month, setMonth] = useState<string>();
+  const { state: navigation, change } = useOverviewNavigation();
+  const { month, expanded, child } = navigation;
   const [data, setData] = useState<Spending | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
-  const [day, setDay] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [child, setChild] = useState<string | null>(null);
   const categoryElements = useRef(new Map<string, HTMLDivElement>());
   const [categoryToScroll, setCategoryToScroll] = useState<{
     id: string;
   } | null>(null);
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (categoryToScroll)
       categoryElements.current
         .get(categoryToScroll.id)
@@ -347,7 +358,20 @@ export function SpendingOverview({
   }, [categoryToScroll]);
   const sequence = useRef(0);
   const initialMonth = useRef<string | undefined>(undefined);
+  const loaded = useRef<{
+    month: string;
+    revision: number;
+    reload: number;
+  } | null>(null);
   useEffect(() => {
+    const requestedMonth = month ?? initialMonth.current;
+    if (
+      loaded.current &&
+      loaded.current.month === requestedMonth &&
+      loaded.current.revision === revision &&
+      loaded.current.reload === reload
+    )
+      return;
     const request = ++sequence.current;
     setLoading(true);
     setError("");
@@ -356,14 +380,8 @@ export function SpendingOverview({
       .then((result) => {
         if (request === sequence.current) {
           initialMonth.current ??= result.month;
+          loaded.current = { month: result.month, revision, reload };
           setData(result);
-          setChild((previous) =>
-            result.categories.some((category) =>
-              category.children.some((item) => item.id === previous),
-            )
-              ? previous
-              : null,
-          );
         }
       })
       .catch((error) => {
@@ -378,6 +396,20 @@ export function SpendingOverview({
   }, [month, revision, reload]);
   const current = data && (!month || month === data.month) ? data : null;
   const displayedMonth = month ?? data?.month ?? "";
+  const day =
+    navigation.day && displayedMonth
+      ? `${displayedMonth}-${String(navigation.day).padStart(2, "0")}`
+      : null;
+  const setDay = (value: string | null) =>
+    change({
+      month: displayedMonth,
+      day: value ? Number(value.slice(-2)) : null,
+    });
+  const setChild = (value: string | null) =>
+    change({ month: displayedMonth, child: value });
+  useEffect(() => {
+    onReady?.(!loading && (!!current || !!error));
+  }, [loading, current, error, onReady]);
   function changeMonth(value: string) {
     if (
       !/^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/.test(value) ||
@@ -386,10 +418,7 @@ export function SpendingOverview({
       !onBeforeMonthChange()
     )
       return;
-    setDay(null);
-    setExpanded(null);
-    setChild(null);
-    setMonth(value);
+    change({ month: value, day: null, expanded: null, child: null });
   }
   const highest = Math.max(
     1,
@@ -552,6 +581,7 @@ export function SpendingOverview({
                   </div>
                   <SpendingRecords
                     key={day}
+                    scope="daily"
                     records={current.records.filter(
                       (r) => r.effective_usage_date === day,
                     )}
@@ -577,9 +607,10 @@ export function SpendingOverview({
                 disabled={busy}
                 expanded={expanded}
                 onSelect={(id) => {
-                  setExpanded(id);
-                  setChild(null);
-                  setCategoryToScroll({ id });
+                  if (
+                    change({ month: displayedMonth, expanded: id, child: null })
+                  )
+                    setCategoryToScroll({ id });
                 }}
               />
               {!current.categories.length && (
@@ -602,10 +633,12 @@ export function SpendingOverview({
                       aria-expanded={expanded === category.id}
                       aria-label={`查看${category.name}消费明细`}
                       onClick={() => {
-                        setExpanded(
-                          expanded === category.id ? null : category.id,
-                        );
-                        setChild(null);
+                        change({
+                          month: displayedMonth,
+                          expanded:
+                            expanded === category.id ? null : category.id,
+                          child: null,
+                        });
                       }}
                     >
                       <svg width="10" height="10" aria-hidden="true">

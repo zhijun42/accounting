@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import { App } from "../App";
+import { TestApp as App } from "./renderApp";
 import { api } from "../api";
 import type { CategorySpending } from "../models";
 import { bill, categories, detailFor, listFor } from "./fixtures";
@@ -48,8 +48,8 @@ beforeEach(() => {
 
 it("defaults root and child expenses to highest amount first and still allows usage-date sorting", async () => {
   const user = userEvent.setup();
-  vi.mocked(api.categorySpending).mockResolvedValue({
-    category: categories[0]!,
+  vi.mocked(api.categorySpending).mockImplementation(async (id) => ({
+    category: categories.find((item) => item.id === id)!,
     total_cents: 42800,
     records: [
       {
@@ -67,7 +67,7 @@ it("defaults root and child expenses to highest amount first and still allows us
         personal_net_cents: 10000,
       },
     ],
-  });
+  }));
   render(<App initialView="categories" />);
   await user.click(
     await screen.findByRole("button", { name: "查看文化休闲消费" }),

@@ -572,9 +572,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Sec-Fetch-Site") == "cross-site":
                 raise APIError(403, "拒绝跨站请求")
             path = urlsplit(self.path).path
-            if not write and (path == "/" or path.startswith("/assets/")):
+            normalized_path = path.rstrip("/") or "/"
+            ui_path = normalized_path in {
+                "/",
+                "/overview",
+                "/bills",
+                "/categories",
+                "/update-history",
+            } or bool(re.fullmatch(r"/categories/[A-Za-z0-9_-]{1,100}", normalized_path))
+            if not write and (ui_path or path.startswith("/assets/")):
                 root = files("accounting").joinpath("static", "dist")
-                if path == "/":
+                if ui_path:
                     asset, mime = root.joinpath("index.html"), "text/html"
                     if not asset.is_file():
                         raise APIError(503, "前端尚未构建，请先运行 make build-ui")
