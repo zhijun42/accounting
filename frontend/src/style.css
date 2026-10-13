@@ -737,6 +737,7 @@ h1 {
   min-height: 0;
 }
 .records-panel {
+  container: bill-list / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -824,6 +825,11 @@ h2 {
   padding: 7px 6px;
   max-width: 150px;
   height: 34px;
+}
+@container bill-list (max-width: 760px) {
+  .search-field {
+    flex-basis: 100%;
+  }
 }
 .table-scroll {
   flex: 1;

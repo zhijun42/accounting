@@ -22,6 +22,12 @@ export const providerSchema = z.enum([
 export const directionSchema = z.enum(["outflow", "inflow", "none"]);
 export const paymentSchema = z.enum(["settled", "pending", "voided"]);
 export const inclusionSchema = z.enum(["included", "excluded"]);
+export const statusSchema = z.enum([
+  "all",
+  "ai_reviewed_pending",
+  "ai_unreviewed_pending",
+  "confirmed",
+]);
 export const categoryFilterSchema = z.enum([
   "all",
   "unclassified",
@@ -184,8 +190,7 @@ export type Detail = z.infer<typeof detailSchema>;
 export type Category = z.infer<typeof categorySchema>;
 export type Audit = z.infer<typeof auditSchema>;
 export type Source = z.infer<typeof sourceSchema>;
-export type Status =
-  "all" | "ai_reviewed_pending" | "ai_unreviewed_pending" | "confirmed";
+export type Status = z.infer<typeof statusSchema>;
 export type View = "overview" | "bills" | "categories" | "history";
 export type Filters = {
   status: Status;

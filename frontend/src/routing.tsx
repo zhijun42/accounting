@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from "react";
 import type { Filters, View } from "./models";
+import { statusSchema } from "./models";
 
 export const defaultFilters: Filters = {
   status: "all",
@@ -103,11 +104,7 @@ export function parseRoute(pathname: string, search: string): RouteState {
       sort: choice(query.get("daySort"), ["date", "amount"], "date"),
     },
     filters: {
-      status: choice(
-        query.get("status"),
-        ["all", "ai_reviewed_pending", "ai_unreviewed_pending", "confirmed"],
-        "all",
-      ),
+      status: choice(query.get("status"), statusSchema.options, "all"),
       period: choice(
         query.get("period"),
         [

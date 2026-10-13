@@ -228,9 +228,76 @@ it("restores bill search filters and scroll after browser back and asynchronous 
   });
   await screen.findByLabelText("消费标题");
   expect(screen.getByLabelText("来源平台")).toHaveValue("wechat");
+  expect(screen.getByLabelText("核对状态筛选")).toHaveValue("confirmed");
   expect(screen.getByLabelText("跳转页码")).toHaveValue(2);
   expect(screen.getByLabelText("搜索商户、商品或交易号")).toHaveValue("");
   expect(scroller.scrollTop).toBe(540);
+});
+
+it.each([
+  ["ai_reviewed_pending", "AI已检查待核对"],
+  ["ai_unreviewed_pending", "AI未检查待核对"],
+  ["confirmed", "已确认"],
+])(
+  "opens the existing %s link with a selected status filter",
+  async (status, label) => {
+    open(`/bills?status=${status}`);
+    await screen.findByLabelText("消费标题");
+    expect(screen.getByLabelText("核对状态筛选")).toHaveValue(status);
+    expect(screen.getByRole("heading", { name: label })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "账单核对" })).toHaveClass(
+      "active",
+    );
+    expect(api.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status }),
+    );
+  },
+);
+
+it("records status changes, omits the default and restores paging and scroll on back", async () => {
+  const user = userEvent.setup();
+  const router = open("/bills?provider=wechat&category=unclassified&page=2");
+  await screen.findByLabelText("消费标题");
+  const scroller = screen.getByRole("region", { name: "滚动账单记录" });
+  scroller.scrollTop = 360;
+  fireEvent.scroll(scroller);
+  await user.selectOptions(screen.getByLabelText("核对状态筛选"), "confirmed");
+  await screen.findByLabelText("消费标题");
+  expect(router.state.location.search).toBe(
+    "?status=confirmed&provider=wechat&category=unclassified",
+  );
+  expect(api.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      status: "confirmed",
+      provider: "wechat",
+      category: "unclassified",
+      page: 1,
+    }),
+  );
+  expect(scroller.scrollTop).toBe(0);
+  await user.selectOptions(screen.getByLabelText("核对状态筛选"), "all");
+  await screen.findByLabelText("消费标题");
+  expect(router.state.location.search).toBe(
+    "?provider=wechat&category=unclassified",
+  );
+  await act(async () => {
+    await router.navigate(-1);
+  });
+  await screen.findByLabelText("消费标题");
+  expect(screen.getByLabelText("核对状态筛选")).toHaveValue("confirmed");
+  await act(async () => {
+    await router.navigate(-1);
+  });
+  await screen.findByLabelText("消费标题");
+  expect(screen.getByLabelText("核对状态筛选")).toHaveValue("all");
+  expect(screen.getByLabelText("跳转页码")).toHaveValue(2);
+  expect(scroller.scrollTop).toBe(360);
+  await act(async () => {
+    await router.navigate(1);
+  });
+  await screen.findByLabelText("消费标题");
+  expect(screen.getByLabelText("核对状态筛选")).toHaveValue("confirmed");
+  expect(screen.getByLabelText("跳转页码")).toHaveValue(1);
 });
 
 it("omits amount and first-page defaults again when returning to them", async () => {

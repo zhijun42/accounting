@@ -411,7 +411,7 @@ it("opens existing editing controls from the default overview and refreshes tota
     "fictional-token",
   );
   expect(screen.queryByRole("complementary", { name: "逐笔核对" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "全部记录" }));
+  await user.click(screen.getByRole("button", { name: "账单核对" }));
   expect(
     await screen.findByRole("region", { name: "滚动账单记录" }),
   ).toBeInTheDocument();

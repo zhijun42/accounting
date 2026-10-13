@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -42,6 +43,13 @@ it("prioritizes bill records without dashboard cards while keeping review contro
   expect(screen.queryByText("等待你的核对")).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByLabelText("支付日期范围")).toHaveValue("scope");
+  const navigation = within(screen.getByRole("navigation", { name: "主导航" }));
+  expect(navigation.getAllByRole("button")).toHaveLength(4);
+  expect(navigation.getByRole("button", { name: "账单核对" })).toHaveClass(
+    "active",
+  );
+  for (const name of ["全部记录", "AI已检查待核对", "AI未检查待核对", "已确认"])
+    expect(navigation.queryByRole("button", { name })).toBeNull();
   expect(screen.getByRole("button", { name: "下一页" })).toBeInTheDocument();
   expect(
     screen.getByRole("complementary", { name: "逐笔核对" }),
@@ -168,7 +176,7 @@ it("does not discard an unsaved bill when a page jump is declined", async () => 
   expect(input).toHaveValue(1);
   expect(screen.getByLabelText("给这笔记录留个备注")).toHaveValue("未保存");
 });
-it("filters reviewed and unreviewed pending bills with independent counts and labels", async () => {
+it("filters reviewed and unreviewed pending bills from one navigation entry", async () => {
   const user = userEvent.setup();
   const checked = { ...bill, ai_reviewed: true };
   const unchecked = {
@@ -191,15 +199,12 @@ it("filters reviewed and unreviewed pending bills with independent counts and la
   );
   render(<App />);
   await screen.findByLabelText("资金性质");
-  const checkedButton = screen.getByRole("button", {
-    name: "AI已检查待核对",
-  });
-  const uncheckedButton = screen.getByRole("button", {
-    name: "AI未检查待核对",
-  });
-  expect(checkedButton).toHaveTextContent("1");
-  expect(uncheckedButton).toHaveTextContent("1");
-  await user.click(checkedButton);
+  const statusFilter = screen.getByLabelText("核对状态筛选");
+  expect(within(statusFilter).getAllByRole("option")).toHaveLength(4);
+  expect(screen.getByRole("button", { name: "账单核对" })).toHaveTextContent(
+    "2",
+  );
+  await user.selectOptions(statusFilter, "ai_reviewed_pending");
   await waitFor(() =>
     expect(screen.queryByRole("row", { name: /虚构未检查/ })).toBeNull(),
   );
@@ -209,7 +214,7 @@ it("filters reviewed and unreviewed pending bills with independent counts and la
   expect(
     screen.getByRole("complementary", { name: "逐笔核对" }),
   ).toHaveTextContent("AI已检查待核对");
-  await user.click(uncheckedButton);
+  await user.selectOptions(statusFilter, "ai_unreviewed_pending");
   expect(
     await screen.findByRole("row", { name: /虚构未检查/ }),
   ).toHaveTextContent("AI未检查待核对");
@@ -225,9 +230,13 @@ it("keeps unsaved edits when switching AI review status is declined", async () =
     await screen.findByLabelText("给这笔记录留个备注"),
     "不要丢弃",
   );
-  await user.click(screen.getByRole("button", { name: "AI已检查待核对" }));
+  await user.selectOptions(
+    screen.getByLabelText("核对状态筛选"),
+    "ai_reviewed_pending",
+  );
   expect(confirm).toHaveBeenCalled();
   expect(api.list).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("核对状态筛选")).toHaveValue("all");
   expect(screen.getByLabelText("给这笔记录留个备注")).toHaveValue("不要丢弃");
 });
 it("combines category and AI review filters and resets pagination", async () => {
@@ -239,7 +248,10 @@ it("combines category and AI review filters and resets pagination", async () => 
   }));
   render(<App />);
   await screen.findByLabelText("资金性质");
-  await user.click(screen.getByRole("button", { name: "AI已检查待核对" }));
+  await user.selectOptions(
+    screen.getByLabelText("核对状态筛选"),
+    "ai_reviewed_pending",
+  );
   await screen.findByLabelText("消费标题");
   await user.click(screen.getByRole("button", { name: "下一页" }));
   await screen.findByLabelText("消费标题");
@@ -414,7 +426,10 @@ it("returns from refined searches to the original filters, page, selection and s
   render(<App />);
   await screen.findByLabelText("消费标题");
   expect(screen.queryByRole("button", { name: /返回搜索前/ })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "AI已检查待核对" }));
+  await user.selectOptions(
+    screen.getByLabelText("核对状态筛选"),
+    "ai_reviewed_pending",
+  );
   await screen.findByLabelText("消费标题");
   await user.selectOptions(screen.getByLabelText("来源平台"), "wechat");
   await screen.findByLabelText("消费标题");

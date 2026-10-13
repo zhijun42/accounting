@@ -8,10 +8,10 @@ import {
   reviewLabel,
 } from "../format";
 import type { BillList as List, Filters } from "../models";
-import { categoryFilterSchema } from "../models";
+import { categoryFilterSchema, statusSchema } from "../models";
 import { Options, SourcePill } from "./shared";
 
-export const statuses = {
+const statuses = {
   all: "全部记录",
   ai_reviewed_pending: "AI已检查待核对",
   ai_unreviewed_pending: "AI未检查待核对",
@@ -141,6 +141,24 @@ export function BillList({
           {Array.from({ length: 12 }, (_, index) => (
             <option key={index} value={String(index + 1).padStart(2, "0")}>
               {index + 1} 月
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="核对状态筛选"
+          value={filters.status}
+          disabled={saving}
+          onChange={(event) =>
+            onFilter({
+              ...filters,
+              status: statusSchema.parse(event.target.value),
+              page: 1,
+            })
+          }
+        >
+          {statusSchema.options.map((status) => (
+            <option key={status} value={status}>
+              {status === "all" ? "全部核对状态" : statuses[status]}
             </option>
           ))}
         </select>

@@ -44,6 +44,33 @@ it("keeps the merchant below each bill title", () => {
     "2026/08/01 · 虚构商户",
   );
 });
+it("places review status between payment period and provider filters", () => {
+  const onFilter = setup();
+  const filters = screen.getAllByRole("combobox");
+  expect(filters.map((filter) => filter.getAttribute("aria-label"))).toEqual([
+    "支付日期范围",
+    "核对状态筛选",
+    "来源平台",
+    "资金性质筛选",
+    "分类筛选",
+  ]);
+  expect(screen.getByLabelText("核对状态筛选")).toHaveValue("all");
+  fireEvent.change(screen.getByLabelText("核对状态筛选"), {
+    target: { value: "confirmed" },
+  });
+  expect(onFilter).toHaveBeenCalledWith(
+    expect.objectContaining({ status: "confirmed", page: 1 }),
+  );
+});
+it.each([false, true])(
+  "disables review status only while saving (saving=%s)",
+  (saving) => {
+    setup({ saving });
+    expect(screen.getByLabelText("核对状态筛选").hasAttribute("disabled")).toBe(
+      saving,
+    );
+  },
+);
 
 it.each(["", "0", "-1", "12", "1.5", "999999999999999999999"])(
   "rejects invalid page %j without dispatching a list request",

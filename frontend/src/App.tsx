@@ -9,10 +9,9 @@ import type {
   Category,
   Detail,
   Filters,
-  Status,
   View,
 } from "./models";
-import { BillList, statuses } from "./components/BillList";
+import { BillList } from "./components/BillList";
 import { CategoryDialog } from "./components/CategoryDialog";
 import { CategoryManager } from "./components/CategoryManager";
 import { ReviewPanel } from "./components/ReviewPanel";
@@ -438,11 +437,11 @@ export function App() {
       setSearchOrigin(null);
     }
   }
-  async function navigate(next: View, status: Status = filters.status) {
+  async function navigate(next: View) {
     setScrollRestore(null);
     go({
       ...parseRoute(next === "history" ? "/update-history" : "/" + next, ""),
-      filters: { ...filters, status, page: 1 },
+      filters: { ...filters, page: 1 },
     });
   }
   async function loadHistory() {
@@ -571,46 +570,16 @@ export function App() {
           >
             <span>◴</span>消费概览
           </button>
-          {(
-            [
-              "all",
-              "ai_reviewed_pending",
-              "ai_unreviewed_pending",
-              "confirmed",
-            ] as const
-          ).map((status, index) => (
-            <button
-              key={status}
-              className={`nav-item${view === "bills" && filters.status === status ? " active" : ""}`}
-              aria-label={statuses[status]}
-              disabled={saving}
-              onClick={() => void navigate("bills", status)}
-            >
-              <span>{["▤", "◉", "◷", "✓"][index]}</span>
-              <div className="nav-text">
-                {status === "ai_reviewed_pending" ? (
-                  <>
-                    AI已检查
-                    <br />
-                    待核对
-                  </>
-                ) : status === "ai_unreviewed_pending" ? (
-                  <>
-                    AI未检查
-                    <br />
-                    待核对
-                  </>
-                ) : (
-                  statuses[status]
-                )}
-              </div>
-              <small>
-                {summary
-                  ? count(summary[status === "all" ? "total" : status])
-                  : "—"}
-              </small>
-            </button>
-          ))}
+          <button
+            className={`nav-item${view === "bills" ? " active" : ""}`}
+            aria-label="账单核对"
+            disabled={saving}
+            onClick={() => void navigate("bills")}
+          >
+            <span>▤</span>
+            <div className="nav-text">账单核对</div>
+            <small>{summary ? count(summary.total) : "—"}</small>
+          </button>
           <div className="nav-divider" />
           <button
             className={`nav-item${view === "categories" ? " active" : ""}`}
