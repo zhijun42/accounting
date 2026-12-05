@@ -3,11 +3,22 @@ from uuid import uuid4
 from accounting.database import Database, now
 from accounting.ingest import insert
 from accounting.spending import annual_spending_overview, month_dates, spending_overview
-from accounting.web import create_category, update_bill
+from accounting.web import (
+    APIError,
+    category_spending,
+    create_category,
+    update_bill,
+    update_monthly_spending_filter,
+)
 from test_web import ReviewFixture
 
 
 class SpendingTests(ReviewFixture):
+    def save_filter(self, identifiers, month="2026-09", revision=0):
+        return update_monthly_spending_filter(
+            self.db, {"month": month, "revision": revision, "excluded_bill_ids": identifiers}
+        )
+
     def add_bill(self, **extra):
         identifier = str(uuid4())
         with self.db.batch("user", "fictional-user", "虚构统计测试数据"):
@@ -63,6 +74,124 @@ class SpendingTests(ReviewFixture):
         update_bill(self.db, self.bill_id, {"revision": 2, "usage_date": "2026-10-31"})
         self.assertEqual(spending_overview(self.db.connection, "2026-11")["total_cents"], 0)
         self.assertEqual(spending_overview(self.db.connection, "2026-10")["total_cents"], 1200)
+
+    def test_monthly_filter_recalculates_all_rollups_without_changing_bills_or_annual(self):
+        child = create_category(self.db, {"name": "虚构小类", "parent_id": self.category_id})["id"]
+        excluded = self.add_bill(amount_cents=180000, personal_base_cents=180000)
+        kept = self.add_bill(category_id=child, usage_date="2026-09-02")
+        snapshot = {
+            table: [tuple(row) for row in self.db.connection.execute(f"SELECT * FROM {table}")]
+            for table in ("bills", "raw_records", "bill_sources", "bill_relations")
+        }
+        result = self.save_filter([excluded])
+        self.assertEqual(result["total_cents"], 1200)
+        self.assertEqual(result["unfiltered_total_cents"], 181200)
+        self.assertEqual([row["id"] for row in result["excluded_records"]], [excluded])
+        self.assertEqual([row["id"] for row in result["records"]], [kept])
+        self.assertEqual(result["bill_count"], 1)
+        self.assertEqual(result["days"][0]["amount_cents"], 0)
+        self.assertEqual(result["days"][1]["amount_cents"], 1200)
+        self.assertEqual(result["categories"][0]["amount_cents"], 1200)
+        self.assertEqual(result["categories"][0]["children"][0]["id"], child)
+        self.assertEqual(result["filter_revision"], 1)
+        self.assertEqual(
+            annual_spending_overview(self.db.connection, "2026")["total_cents"], 181200
+        )
+        self.assertEqual(
+            category_spending(self.db.connection, self.category_id)["total_cents"], 181200
+        )
+        for table, before in snapshot.items():
+            self.assertEqual(
+                [tuple(row) for row in self.db.connection.execute(f"SELECT * FROM {table}")], before
+            )
+
+    def test_monthly_filter_is_persisted_audited_and_clearable(self):
+        identifier = self.add_bill()
+        self.save_filter([identifier, identifier])
+        readonly = Database(self.path, readonly=True)
+        try:
+            result = spending_overview(readonly.connection, "2026-09")
+            self.assertEqual(result["total_cents"], 0)
+            self.assertEqual(len(result["excluded_records"]), 1)
+        finally:
+            readonly.close()
+        cleared = self.save_filter([], revision=1)
+        self.assertEqual(cleared["total_cents"], 1200)
+        self.assertEqual(cleared["filter_revision"], 2)
+        self.assertFalse(cleared["excluded_records"])
+        history = self.db.connection.execute(
+            "SELECT operation,before_json,after_json FROM updates "
+            "WHERE entity_table='monthly_spending_filters' ORDER BY id"
+        ).fetchall()
+        self.assertEqual([row["operation"] for row in history], ["insert", "update"])
+        self.assertIn(identifier, history[1]["before_json"])
+        self.assertIn('"excluded_bill_ids_json":"[]"', history[1]["after_json"])
+
+    def test_monthly_filter_uses_usage_month_and_never_excludes_similar_bills(self):
+        first = self.add_bill(usage_date="2026-08-02")
+        second = self.add_bill(usage_date="2026-08-02")
+        september = self.add_bill()
+        self.save_filter([first], month="2026-08")
+        august = spending_overview(self.db.connection, "2026-08")
+        self.assertEqual([row["id"] for row in august["records"]], [second])
+        result = spending_overview(self.db.connection, "2026-09")
+        self.assertEqual([row["id"] for row in result["records"]], [september])
+        self.assertFalse(result["excluded_records"])
+        self.assertEqual(result["filter_revision"], 0)
+
+    def test_monthly_filter_stale_version_or_ineligible_selection_is_atomic(self):
+        identifier = self.add_bill()
+        wrong_month = self.add_bill(usage_date="2026-08-01")
+        self.save_filter([identifier])
+        before = list(self.db.connection.iterdump())
+        for revision, identifiers in (
+            (0, []),
+            (1, [wrong_month]),
+            (1, [self.bill_id]),
+            (1, ["missing"]),
+        ):
+            with self.subTest(identifiers=identifiers), self.assertRaises(APIError) as raised:
+                self.save_filter(identifiers, revision=revision)
+            self.assertEqual(raised.exception.status, 409)
+            self.assertEqual(list(self.db.connection.iterdump()), before)
+
+    def test_monthly_filter_uses_net_refund_amount_and_stale_ids_are_inert(self):
+        identifier = self.add_bill()
+        refund = self.add_bill(
+            kind="refund",
+            direction="inflow",
+            category_id=None,
+            personal_base_cents=None,
+            amount_cents=500,
+        )
+        self.relate(identifier, refund, 500, 500)
+        result = self.save_filter([identifier])
+        self.assertEqual(result["unfiltered_total_cents"], 700)
+        self.assertEqual(result["excluded_records"][0]["personal_net_cents"], 700)
+        update_bill(self.db, identifier, {"revision": 1, "usage_date": "2026-08-01"})
+        before = list(self.db.connection.iterdump())
+        september = spending_overview(self.db.connection, "2026-09")
+        self.assertFalse(september["excluded_records"])
+        self.assertEqual(september["filter_revision"], 1)
+        self.assertEqual(spending_overview(self.db.connection, "2026-08")["total_cents"], 700)
+        self.assertEqual(list(self.db.connection.iterdump()), before)
+
+    def test_monthly_filter_rejects_malformed_payloads_without_writes(self):
+        payload = {"month": "2026-09", "revision": 0, "excluded_bill_ids": []}
+        before = list(self.db.connection.iterdump())
+        for extra in (
+            {"unknown": True},
+            {"month": "2026-13"},
+            {"revision": True},
+            {"revision": -1},
+            {"excluded_bill_ids": "abc"},
+            {"excluded_bill_ids": [None]},
+            {"excluded_bill_ids": [""]},
+            {"excluded_bill_ids": ["x"] * 301},
+        ):
+            with self.subTest(extra=extra), self.assertRaises((APIError, ValueError)):
+                update_monthly_spending_filter(self.db, {**payload, **extra})
+            self.assertEqual(list(self.db.connection.iterdump()), before)
 
     def test_blank_usage_date_falls_back_to_local_payment_day(self):
         self.add_bill(paid_at="2026-08-31T16:01:00Z")

@@ -712,6 +712,12 @@ export function App() {
           (token ? (
             <>
               <SpendingOverview
+                token={token}
+                onFilterDirty={markModalDirty}
+                onFilterBusy={(value) => {
+                  busy.current = value;
+                  setSaving(value);
+                }}
                 revision={overviewRevision}
                 saving={saving}
                 selected={open ? (detail?.bill.id ?? null) : null}

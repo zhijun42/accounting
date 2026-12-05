@@ -172,6 +172,9 @@ const periodAmountSchema = z.object({
 export const spendingSchema = spendingSummarySchema.extend({
   month: z.string().regex(/^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/),
   days: z.array(periodAmountSchema.extend({ date: z.string() })),
+  unfiltered_total_cents: integer.nonnegative(),
+  excluded_records: z.array(spendingRecordSchema),
+  filter_revision: integer.nonnegative(),
 });
 export const annualSpendingSchema = spendingSummarySchema.extend({
   year: z.string().regex(/^[1-9][0-9]{3}$/),

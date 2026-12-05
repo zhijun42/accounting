@@ -29,6 +29,12 @@ export function spendingFor(
   const ids = [...new Set(records.map((record) => record.root_category_id))];
   return {
     month,
+    filter_revision: 0,
+    excluded_records: [],
+    unfiltered_total_cents: records.reduce(
+      (sum, record) => sum + record.personal_net_cents,
+      0,
+    ),
     total_cents: records.reduce(
       (sum, record) => sum + record.personal_net_cents,
       0,
@@ -95,7 +101,14 @@ export function annualSpendingFor(
   year = "2026",
   availableYears = [year],
 ): AnnualSpending {
-  const { month: _month, days: _days, ...summary } = spendingFor(records);
+  const {
+    month: _month,
+    days: _days,
+    filter_revision: _revision,
+    excluded_records: _excluded,
+    unfiltered_total_cents: _unfiltered,
+    ...summary
+  } = spendingFor(records);
   return {
     ...summary,
     year,

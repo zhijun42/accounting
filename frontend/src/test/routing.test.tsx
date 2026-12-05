@@ -141,6 +141,52 @@ it("redirects root by replacing it, and navigates views using browser back and f
   ).toBeInTheDocument();
 });
 
+it("protects an unsaved monthly filter when using browser back", async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const save = vi
+    .spyOn(api, "updateSpendingFilter")
+    .mockResolvedValue(spendingFor());
+  const router = open("/bills");
+  await user.click(await screen.findByRole("button", { name: /消费概览/ }));
+  await user.click(await screen.findByRole("button", { name: "排除支出" }));
+  await user.click(screen.getByRole("checkbox", { name: /排除虚构秋日演出/ }));
+  await act(() => router.navigate(-1));
+  expect(confirm).toHaveBeenCalled();
+  expect(router.state.location.pathname).toBe("/overview");
+  expect(
+    screen.getByRole("checkbox", { name: /排除虚构秋日演出/ }),
+  ).toBeChecked();
+  expect(save).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  await act(() => router.navigate(-1));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/bills"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("blocks browser back while saving the monthly filter and unlocks after success", async () => {
+  const user = userEvent.setup();
+  let finish!: (result: ReturnType<typeof spendingFor>) => void;
+  vi.spyOn(api, "updateSpendingFilter").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const router = open("/bills");
+  await user.click(await screen.findByRole("button", { name: /消费概览/ }));
+  await user.click(await screen.findByRole("button", { name: "排除支出" }));
+  await user.click(screen.getByRole("checkbox", { name: /排除虚构秋日演出/ }));
+  await user.click(screen.getByRole("button", { name: "保存排除清单" }));
+  await act(() => router.navigate(-1));
+  expect(router.state.location.pathname).toBe("/overview");
+  expect(screen.getByRole("button", { name: "正在保存…" })).toBeDisabled();
+  await act(async () => finish(spendingFor()));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(() => router.navigate(-1));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/bills"));
+});
+
 it("opens only the day detail when an old link includes both day and category", async () => {
   const router = open("/overview?month=2026-09&day=21&category=culture");
   await screen.findByLabelText("本月总消费");

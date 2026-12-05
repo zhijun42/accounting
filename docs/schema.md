@@ -1,6 +1,6 @@
 # 数据库 schema spec
 
-状态：v0.3，本地逐笔核对阶段。已实现九张表、约束、审计、导入命令和浏览器核对 UI。AI Agent 阅读和判断，后端执行显式计划，不提供分类或匹配规则引擎，也不调用模型 API。可执行定义见 [schema.sql](../accounting/schema.sql)，审计及事务协议见 [database.py](../accounting/database.py)，显式写入操作见 [operations.py](../accounting/operations.py)，AI 工具见 [review.py](../accounting/review.py)。本轮不变更数据库版本或表结构；工具快照/计划版本 2 与数据库版本 1 相互独立。
+状态：v0.4，本地逐笔核对阶段。已实现十张表、约束、审计、导入命令和浏览器核对 UI。AI Agent 阅读和判断，后端执行显式计划，不提供分类或匹配规则引擎，也不调用模型 API。首版九张表定义见 [schema.sql](../accounting/schema.sql)，数据库版本 2 新增的月度筛选设置见 [monthly_filters.sql](../accounting/monthly_filters.sql)。审计及事务协议见 [database.py](../accounting/database.py)，显式写入操作见 [operations.py](../accounting/operations.py)，AI 工具见 [review.py](../accounting/review.py)。工具快照/计划版本与数据库版本相互独立；服务启动先备份，再以事务从数据库版本 1 迁移至 2，不改写原九张表数据。
 
 ## 1. 目标与已确定的边界
 
@@ -43,12 +43,13 @@ erDiagram
 | `review_items` | 需要人工判断的问题、建议和证据 |
 | `change_batches` | 一次原子操作的操作者及目的 |
 | `updates` | 追加保存的逐条修改历史 |
+| `monthly_spending_filters` | 本人明确选择的按月排除清单，只影响月度分析视图 |
 
 首版不维护通用复式账本或完整账户余额账。银行余额用于验证导入和辅助匹配，不从 `bills` 反推所有账户的余额。
 
 ## 3. 通用存储约定
 
-- 除 `updates.id` 外，主键均为应用生成的 UUID 文本。ID 一经使用不复用。
+- 除 `updates.id`（递增整数）及 `monthly_spending_filters.id`（`YYYY-MM`）外，主键均为应用生成的 UUID 文本。ID 一经使用不复用。
 - 金额均为整数“分”。`amount_cents` 是非负绝对值，方向单独保存；禁止经过浮点数转换金额。
 - 首版只汇总人民币。来源出现其他币种时保留原币种并待核对，不隐式按人民币计算或自动换汇。
 - 平台订单号、交易号、账号必须使用文本，不得转换为数字。来源中已损坏或科学计数法表示的标识不能臆测恢复。
@@ -295,6 +296,19 @@ AI 核对调用 `Database.batch` 时只传操作者和批次目的，不传随�
 entity_id 故意不设指向业务表的外键，防止删除对象时丢失日志。insert 的 before 为 NULL，delete 的 after 为 NULL，update 两者均非 NULL。审计快照保留当时的分类名称和路径，不能只依靠后来可能改名的 category_id 解释历史。
 
 updates 只允许触发器追加，不允许普通 UPDATE 或 DELETE。它记录本地应用操作，不能宣称能够阻止拥有数据库文件控制权的人改写数据库文件。
+
+### 4.10 monthly_spending_filters
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `id` | TEXT PK | 使用月份 `YYYY-MM`，每月最多一份设置 |
+| `excluded_bill_ids_json` | JSON | 本人勾选的具体账单 ID 数组，去重并排序保存 |
+| `created_at`、`updated_at` | TEXT | 设置创建及最近修改时间 |
+| `revision` | INTEGER | 乐观锁版本，首次保存为 1，每次修改递增 |
+
+仅保存本人通过月度页头筛选器明确选中的账单，不推断金额门槛、房租或周期性类别。写入前验证账单属于该使用月份的有效、已确认净消费；与设置审计在同一事务中保存，版本过期不覆盖。每次最多选择 300 笔，以限制请求体大小；这不是消费判断规则。
+
+月度读取时，在 `personal_expenses` 的净消费基础上排除所选 ID，再统一汇总月总额、每日小计、分类及明细，同时返回原总额和实际排除明细。原始流水、账单统计状态、年度及分类管理统计不受影响。清空保存即可恢复完整月度金额。账单移至其他使用月份、归档或净额变零后，旧 ID 在该月自然不生效；不自动跟随到新月份，也不在读取时改写设置。ID 数组不使用外键级联删除，设置的修改前后快照保留在 `updates`。
 
 ## 5. 导入、去重与跨平台匹配
 

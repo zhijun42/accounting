@@ -23,6 +23,7 @@ class Database:
         "bill_sources",
         "bill_relations",
         "review_items",
+        "monthly_spending_filters",
     )
 
     def __init__(self, path, readonly=False):
@@ -49,9 +50,9 @@ class Database:
         self.connection.create_function("valid_usage_date", 1, self.valid_usage_date)
         self.connection.create_function("valid_utc_time", 1, self.valid_utc_time)
         version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0 and not readonly:
+        if version in (0, 1) and not readonly:
             self.migrate()
-        elif version != 1:
+        elif version != 2:
             raise RuntimeError(f"Unsupported database schema version: {version}")
 
     @staticmethod
@@ -75,13 +76,17 @@ class Database:
         if sqlite3.sqlite_version_info < (3, 38, 0):
             raise RuntimeError("SQLite >= 3.38.0 is required")
         self.connection.execute("SELECT json_valid('{}')")
-        schema = files("accounting").joinpath("schema.sql").read_text()
-        self.connection.executescript("BEGIN IMMEDIATE;\n" + schema)
+        version = self.connection.execute("PRAGMA user_version").fetchone()[0]
+        schema = files("accounting").joinpath("monthly_filters.sql").read_text()
+        if version == 0:
+            schema = files("accounting").joinpath("schema.sql").read_text() + "\n" + schema
         try:
-            for table in self.audited_tables:
+            self.connection.executescript("BEGIN IMMEDIATE;\n" + schema)
+            for table in self.audited_tables if version == 0 else ("monthly_spending_filters",):
                 self.create_audit_triggers(table)
-            self.create_business_triggers()
-            self.connection.execute("PRAGMA user_version = 1")
+            if version == 0:
+                self.create_business_triggers()
+            self.connection.execute("PRAGMA user_version = 2")
             self.connection.commit()
         except BaseException:
             self.connection.rollback()

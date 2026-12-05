@@ -85,6 +85,17 @@ export function dateRange(period: string): [string, string] {
 }
 
 export const api = {
+  updateSpendingFilter: (
+    month: string,
+    revision: number,
+    excludedBillIds: string[],
+    token: string,
+  ) =>
+    request("/api/spending-filter", spendingSchema, token, {
+      month,
+      revision,
+      excluded_bill_ids: excludedBillIds,
+    }),
   annualSpending: (year: string) =>
     request(
       "/api/spending?" + new URLSearchParams({ year }),

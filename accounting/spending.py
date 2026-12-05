@@ -3,6 +3,7 @@
 from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 import re
+import json
 
 
 def month_dates(month):
@@ -33,8 +34,11 @@ def spending_records(connection, where, values):
     ]
 
 
-def spending_summary(connection, start, end):
-    records = spending_records(connection, "e.effective_usage_date BETWEEN ? AND ?", (start, end))
+def spending_summary(connection, start, end, records=None):
+    if records is None:
+        records = spending_records(
+            connection, "e.effective_usage_date BETWEEN ? AND ?", (start, end)
+        )
     categories = {}
     for record in records:
         amount = record["personal_net_cents"]
@@ -111,7 +115,16 @@ def spending_overview(connection, month=None):
         """).fetchone()[0]
         month = (latest or datetime.now(timezone(timedelta(hours=8))).date().isoformat())[:7]
     start, end = month_dates(month)
-    summary = spending_summary(connection, start, end)
+    preference = connection.execute(
+        "SELECT * FROM monthly_spending_filters WHERE id=?", (month,)
+    ).fetchone()
+    excluded_ids = set(json.loads(preference["excluded_bill_ids_json"])) if preference else set()
+    all_records = spending_records(
+        connection, "e.effective_usage_date BETWEEN ? AND ?", (start, end)
+    )
+    excluded = [record for record in all_records if record["id"] in excluded_ids]
+    visible = [record for record in all_records if record["id"] not in excluded_ids]
+    summary = spending_summary(connection, start, end, visible)
     days = {
         f"{month}-{day:02d}": {"date": f"{month}-{day:02d}", "amount_cents": 0, "bill_count": 0}
         for day in range(1, int(end[-2:]) + 1)
@@ -120,7 +133,14 @@ def spending_overview(connection, month=None):
         day = days[record["effective_usage_date"]]
         day["amount_cents"] += record["personal_net_cents"]
         day["bill_count"] += 1
-    return {"month": month, **summary, "days": list(days.values())}
+    return {
+        "month": month,
+        **summary,
+        "days": list(days.values()),
+        "unfiltered_total_cents": sum(record["personal_net_cents"] for record in all_records),
+        "excluded_records": excluded,
+        "filter_revision": preference["revision"] if preference else 0,
+    }
 
 
 def annual_spending_overview(connection, year):

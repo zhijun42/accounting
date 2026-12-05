@@ -14,7 +14,7 @@ from .database import Database, json_text, now
 from .ingest import insert
 from .operations import update_bill_fields
 from .read_cache import ReadCache
-from .spending import annual_spending_overview, spending_overview, spending_records
+from .spending import annual_spending_overview, month_dates, spending_overview, spending_records
 
 
 KINDS = {
@@ -398,6 +398,62 @@ def update_bill(db, bill_id, payload):
     return bill_detail(db.connection, bill_id, include_hidden=True)
 
 
+def update_monthly_spending_filter(db, payload):
+    if set(payload) != {"month", "revision", "excluded_bill_ids"}:
+        raise APIError(400, "月度筛选字段不合法")
+    month = text(payload["month"], 7, "月份")
+    start, end = month_dates(month)
+    revision = integer(payload["revision"], 0, 2**31 - 1, "筛选版本")
+    identifiers = payload["excluded_bill_ids"]
+    if type(identifiers) is not list or len(identifiers) > 300:
+        raise APIError(400, "每月最多排除300笔账单")
+    if any(
+        not isinstance(identifier, str) or not identifier or len(identifier) > 100
+        for identifier in identifiers
+    ):
+        raise APIError(400, "账单编号不合法")
+    identifiers = sorted(set(identifiers))
+    with db.batch(
+        "user",
+        "local-review-ui",
+        f"本人调整{month}月度概览排除清单",
+        [{"month": month, "excluded_bill_ids": identifiers}],
+    ):
+        old = db.connection.execute(
+            "SELECT * FROM monthly_spending_filters WHERE id=?", (month,)
+        ).fetchone()
+        if (old["revision"] if old else 0) != revision:
+            raise APIError(409, "本月筛选已被修改；请取消后刷新概览再重试，本次修改未保存")
+        eligible = {
+            record["id"]
+            for record in spending_records(
+                db.connection, "e.effective_usage_date BETWEEN ? AND ?", (start, end)
+            )
+        }
+        if set(identifiers) - eligible:
+            raise APIError(409, "部分账单已不属于本月有效消费；请取消后刷新概览再选择")
+        value = json_text(identifiers)
+        stamp = now()
+        if old is None and identifiers:
+            insert(
+                db.connection,
+                "monthly_spending_filters",
+                {
+                    "id": month,
+                    "excluded_bill_ids_json": value,
+                    "created_at": stamp,
+                    "updated_at": stamp,
+                },
+            )
+        elif old and old["excluded_bill_ids_json"] != value:
+            db.connection.execute(
+                "UPDATE monthly_spending_filters SET excluded_bill_ids_json=?,"
+                "updated_at=?,revision=revision+1 WHERE id=?",
+                (value, stamp, month),
+            )
+        return spending_overview(db.connection, month)
+
+
 def create_category(db, payload):
     if set(payload) - {"name", "parent_id"}:
         raise APIError(400, "包含不支持的分类字段")
@@ -689,6 +745,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif not write and path == "/api/categories":
                 result = {"categories": category_rows(db.connection)}
+            elif write and path == "/api/spending-filter":
+                result = update_monthly_spending_filter(db, payload)
             elif not write and path == "/api/history":
                 result = history_page(db.connection, parameters)
             elif path.startswith("/api/bills/") and "/" not in path.removeprefix("/api/bills/"):
@@ -769,11 +827,11 @@ def backup_database(path):
 
 def serve(database_path, port=8765):
     integer(port, 1, 65535, "端口")
-    database = Database(database_path, readonly=True)
-    database.close()
     server = LocalServer(database_path, port)
     try:
         backup = backup_database(database_path)
+        database = Database(database_path)
+        database.close()
         print(f"生活账本：http://127.0.0.1:{server.server_port}", flush=True)
         print(f"仅本机访问；启动前备份：{backup}", flush=True)
         server.serve_forever()

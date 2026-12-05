@@ -1178,6 +1178,32 @@ class HTTPTests(ReviewFixture):
             403,
         )
 
+    def test_monthly_filter_save_is_protected_persistent_and_versioned(self):
+        update_bill(self.db, self.bill_id, self.expense(usage_date="2026-09-11"))
+        endpoint = "/api/spending-filter"
+        payload = {"month": "2026-09", "revision": 0, "excluded_bill_ids": [self.bill_id]}
+        self.assertEqual(self.request(endpoint, payload, {"X-Accounting-CSRF": "wrong"})[0], 403)
+        self.assertEqual(
+            self.request(endpoint, payload, {"Origin": "https://evil.example"})[0], 403
+        )
+        status, _, body = self.request(endpoint, payload)
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["total_cents"], 0)
+        self.assertEqual(result["unfiltered_total_cents"], 1200)
+        self.assertEqual(result["filter_revision"], 1)
+        refreshed = json.loads(self.request("/api/spending?month=2026-09")[2])
+        self.assertEqual(refreshed, result)
+        self.assertEqual(self.request(endpoint, payload)[0], 409)
+        self.assertEqual(
+            json.loads(self.request("/api/spending?year=2026")[2])["total_cents"], 1200
+        )
+        status, _, body = self.request(
+            endpoint, {**payload, "revision": 1, "excluded_bill_ids": []}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["total_cents"], 1200)
+
     def test_http_ai_review_filter_and_detail_agree(self):
         with self.db.batch("ai", "fictional-reviewer", "虚构逐笔判断") as batch_id:
             add_item(self.db, self.bill_id, "nature", "虚构用途待本人核对", None, [], batch_id)

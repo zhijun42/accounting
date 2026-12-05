@@ -3,6 +3,7 @@ import { api, errorMessage } from "../api";
 import { count, money } from "../format";
 import type { AnnualSpending, Spending, SpendingRecord } from "../models";
 import { SourcePill } from "./shared";
+import { MonthlySpendingFilter } from "./MonthlySpendingFilter";
 import { useOverviewNavigation, useRecordNavigation } from "../routing";
 
 const colors = [
@@ -330,6 +331,9 @@ type Props = {
   onBeforeMonthChange: () => boolean;
   onReady?: (ready: boolean) => void;
   onMonthLoaded?: (month: string) => void;
+  token?: string;
+  onFilterDirty?: (dirty: boolean) => void;
+  onFilterBusy?: (busy: boolean) => void;
 };
 
 export function SpendingOverview({
@@ -340,6 +344,9 @@ export function SpendingOverview({
   onBeforeMonthChange,
   onReady,
   onMonthLoaded,
+  token = "",
+  onFilterDirty,
+  onFilterBusy,
 }: Props) {
   const { state: navigation, change } = useOverviewNavigation();
   const { month, year, expanded, child } = navigation;
@@ -347,6 +354,10 @@ export function SpendingOverview({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+  const [filterOpen, setFilterOpen] = useState(false);
+  useEffect(() => {
+    setFilterOpen(false);
+  }, [navigation]);
   const sequence = useRef(0);
   const initialMonth = useRef<string | undefined>(undefined);
   const loaded = useRef<{
@@ -564,6 +575,22 @@ export function SpendingOverview({
           )}
         </div>
         <div className="spending-toolbar-actions">
+          {!year && (
+            <button
+              className={`monthly-filter-button${monthly?.excluded_records.length ? " active" : ""}`}
+              aria-haspopup="dialog"
+              aria-expanded={filterOpen}
+              disabled={busy || !monthly}
+              onClick={() => {
+                if (onBeforeMonthChange()) setFilterOpen(true);
+              }}
+            >
+              排除支出
+              {monthly?.excluded_records.length
+                ? `（${monthly.excluded_records.length}）`
+                : ""}
+            </button>
+          )}
           <span className="usage-badge">按使用日期 · 仅支出</span>
           <button
             className="quiet-button"
@@ -574,6 +601,31 @@ export function SpendingOverview({
           </button>
         </div>
       </div>
+      {monthly && monthly.excluded_records.length > 0 && !error && (
+        <div
+          className="monthly-filter-note"
+          role="note"
+          aria-label="月度排除摘要"
+        >
+          已按本月清单排除 {monthly.excluded_records.length} 笔 ·{" "}
+          {money(monthly.unfiltered_total_cents - monthly.total_cents)}； 原总额{" "}
+          {money(monthly.unfiltered_total_cents)}。账单和年度统计保持不变。
+        </div>
+      )}
+      {filterOpen && monthly && (
+        <MonthlySpendingFilter
+          key={monthly.month}
+          data={monthly}
+          token={token}
+          onDirty={onFilterDirty}
+          onBusy={onFilterBusy}
+          onClose={() => setFilterOpen(false)}
+          onSaved={(result) => {
+            setData(result);
+            setFilterOpen(false);
+          }}
+        />
+      )}
       {error ? (
         <div className="spending-error" role="alert">
           {error}

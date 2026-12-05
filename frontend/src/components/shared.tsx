@@ -41,6 +41,7 @@ const fields: Record<string, string> = {
   exclusion_reason: "排除原因",
   notes: "备注",
   status: "核对事项状态",
+  excluded_bill_ids_json: "月度排除清单",
 };
 const actors: Record<Audit["actor_type"], string> = {
   user: "本人",
@@ -55,6 +56,7 @@ const entities: Record<string, string> = {
   bill_sources: "来源关联",
   bill_relations: "资金关联",
   accounts: "账户",
+  monthly_spending_filters: "月度筛选设置",
 };
 
 function displayValue(value: unknown): string {

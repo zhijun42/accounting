@@ -325,20 +325,41 @@ class DatabaseTests(unittest.TestCase):
             },
         )
 
-    def test_nine_tables_no_import_metadata_tables(self):
+    def test_ten_tables_include_monthly_preferences_without_import_metadata(self):
         names = {
             r[0]
             for r in self.db.connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             )
         }
-        self.assertEqual(len(names), 9)
+        self.assertEqual(len(names), 10)
+        self.assertIn("monthly_spending_filters", names)
         self.assertNotIn("import_files", names)
         self.assertNotIn("import_rows", names)
 
     def test_no_context_writes_fail(self):
         with self.assertRaises(sqlite3.IntegrityError):
             self.bill("unexplained")
+
+    def test_monthly_preferences_require_audited_writes(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.connection.execute(
+                "INSERT INTO monthly_spending_filters VALUES('2026-09','[]',?,?,1)", (now(), now())
+            )
+
+    def test_version_one_migration_preserves_original_data_and_triggers(self):
+        self.db.connection.execute("DROP TABLE monthly_spending_filters")
+        self.db.connection.execute("PRAGMA user_version=1")
+        before = list(self.db.connection.iterdump())
+        path = Path(self.directory.name) / "test.sqlite3"
+        migrated = Database(path)
+        try:
+            self.assertEqual(migrated.connection.execute("PRAGMA user_version").fetchone()[0], 2)
+            migrated.connection.execute("DROP TABLE monthly_spending_filters")
+            migrated.connection.execute("PRAGMA user_version=1")
+            self.assertEqual(list(migrated.connection.iterdump()), before)
+        finally:
+            migrated.close()
 
     def test_transaction_failure_rolls_back_rows_and_logs(self):
         initial = self.db.connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0]

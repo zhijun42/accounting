@@ -251,6 +251,101 @@ textarea:focus {
   gap: 24px;
   flex-wrap: wrap;
 }
+.spending-toolbar-actions {
+  flex-wrap: wrap;
+}
+.monthly-filter-button {
+  border: 1px solid #dbe6f6;
+  border-radius: 7px;
+  background: #fff;
+  color: #577299;
+  font-size: 12px;
+  padding: 8px 12px;
+}
+.monthly-filter-button.active {
+  background: #e9f1ff;
+  border-color: #91baff;
+  color: #2166bd;
+}
+.monthly-filter-note {
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 7px;
+  background: #eaf1fd;
+  color: #5e789c;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.monthly-filter-dialog {
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 22px;
+}
+.monthly-filter-dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 80px);
+}
+.monthly-filter-dialog fieldset {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.monthly-filter-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  font-size: 12px;
+  color: #5e789c;
+}
+.monthly-filter-records {
+  overflow: auto;
+  max-height: 52dvh;
+  min-height: 80px;
+  overscroll-behavior: contain;
+}
+.monthly-filter-dialog .monthly-filter-record {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 4px;
+  margin: 0;
+  border-bottom: 1px solid #e9edf3;
+  cursor: pointer;
+}
+.monthly-filter-record input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: #2378ee;
+}
+.monthly-filter-description {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.monthly-filter-description strong {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  color: #334d67;
+}
+.monthly-filter-description small {
+  font-size: 11px;
+  color: #8b9ab0;
+  overflow-wrap: anywhere;
+}
+.monthly-filter-amount {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: #435f83;
+}
 .spending-period-tabs {
   display: flex;
   gap: 4px;

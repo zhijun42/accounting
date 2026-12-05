@@ -3,6 +3,30 @@ import { api, APIError } from "../api";
 import { bill, categories, detailFor, listFor } from "./fixtures";
 import { annualSpendingFor, spendingFor } from "./spendingFixtures";
 
+it("saves a versioned monthly list with CSRF protection and validates the response", async () => {
+  const data = spendingFor();
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(data)));
+  vi.stubGlobal("fetch", fetch);
+  expect(
+    await api.updateSpendingFilter("2026-09", 2, ["fictional-id"], "token"),
+  ).toEqual(data);
+  expect(fetch.mock.calls[0]?.[0]).toBe("/api/spending-filter");
+  const options = fetch.mock.calls[0]?.[1];
+  expect(options.method).toBe("POST");
+  expect(options.headers["X-Accounting-CSRF"]).toBe("token");
+  expect(JSON.parse(options.body)).toEqual({
+    month: "2026-09",
+    revision: 2,
+    excluded_bill_ids: ["fictional-id"],
+  });
+  fetch.mockResolvedValue(
+    new Response(JSON.stringify({ ...data, filter_revision: -1 })),
+  );
+  await expect(
+    api.updateSpendingFilter("2026-09", 2, [], "token"),
+  ).rejects.toThrow("接口数据与界面类型不一致");
+});
+
 it("requests a usage-date spending month and validates money and date provenance", async () => {
   const data = spendingFor();
   const fetch = vi
