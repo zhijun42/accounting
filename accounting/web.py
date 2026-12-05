@@ -13,6 +13,7 @@ import sqlite3
 from .database import Database, json_text, now
 from .ingest import insert
 from .operations import update_bill_fields
+from .read_cache import ReadCache
 from .spending import annual_spending_overview, spending_overview, spending_records
 
 
@@ -38,9 +39,10 @@ REVIEWED_BILLS = """
         FROM updates u JOIN change_batches b ON b.id = u.batch_id
         WHERE b.actor_type = 'ai' AND u.entity_table = 'review_items' AND u.operation = 'insert'
           AND json_extract(u.after_json, '$.topic') IN ('nature', 'category')
+          AND json_extract(u.after_json, '$.bill_id') IS NOT NULL
     ), reviewed_bills AS (
-        SELECT d.*, a.bill_id IS NOT NULL AS ai_reviewed
-        FROM bill_details d LEFT JOIN ai_checks a ON a.bill_id = d.id
+        SELECT d.*, d.id IN (SELECT bill_id FROM ai_checks) AS ai_reviewed
+        FROM bill_details d
     )
 """
 
@@ -528,8 +530,13 @@ class LocalServer(ThreadingHTTPServer):
 
     def __init__(self, database_path, port):
         self.database_path = Path(database_path).resolve()
+        self.read_cache = ReadCache(self.database_path)
         self.csrf_token = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
+
+    def server_close(self):
+        super().server_close()
+        self.read_cache.close()
 
     @property
     def allowed_hosts(self):
@@ -604,6 +611,7 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 )
             payload = None
+            cache_ticket = None
             if write:
                 if not secrets.compare_digest(
                     self.headers.get("X-Accounting-CSRF", ""), self.server.csrf_token
@@ -620,17 +628,24 @@ class Handler(BaseHTTPRequestHandler):
                     raise APIError(400, "请求内容不合法或过长") from error
                 if not isinstance(payload, dict):
                     raise APIError(400, "请求必须是 JSON 对象")
-            db = Database(self.server.database_path, readonly=not write)
             parameters = {
                 key: values[-1]
                 for key, values in parse_qs(urlsplit(self.path).query, max_num_fields=20).items()
             }
+            if not write:
+                cache_key = (path, tuple(sorted(parameters.items())))
+                cache_generation, body = self.server.read_cache.lookup(cache_key)
+                if body is not None:
+                    return self.respond(200, body)
+                cache_ticket = (cache_key, cache_generation)
+            db = Database(self.server.database_path, readonly=not write)
+            if not write:
+                db.connection.execute("BEGIN")
             if not write and path == "/api/bills":
                 result = list_bills(db.connection, parameters)
             elif not write and path == "/api/spending":
                 if "year" in parameters and "month" in parameters:
                     raise APIError(400, "请选择月份或年份，不能同时指定")
-                db.connection.execute("BEGIN")
                 result = (
                     annual_spending_overview(db.connection, parameters["year"])
                     if "year" in parameters
@@ -652,8 +667,6 @@ class Handler(BaseHTTPRequestHandler):
             elif path.startswith("/api/categories/"):
                 parts = path.removeprefix("/api/categories/").split("/")
                 if len(parts) == 1:
-                    if not write:
-                        db.connection.execute("BEGIN")
                     result = (
                         update_category(db, parts[0], payload)
                         if write
@@ -662,13 +675,17 @@ class Handler(BaseHTTPRequestHandler):
                 elif len(parts) == 2 and parts[1] == "delete" and write:
                     result = delete_category(db, parts[0], payload)
                 elif len(parts) == 2 and parts[1] == "spending" and not write:
-                    db.connection.execute("BEGIN")
                     result = category_spending(db.connection, parts[0])
                 else:
                     raise APIError(404, "分类接口不存在")
             else:
                 raise APIError(404, "页面或接口不存在")
-            self.respond(200, result)
+            body = json.dumps(result, ensure_ascii=False).encode()
+            if cache_ticket is not None:
+                db.close()
+                db = None
+                self.server.read_cache.remember(*cache_ticket, body)
+            self.respond(200, body)
         except APIError as error:
             self.respond(error.status, {"error": str(error)})
         except sqlite3.IntegrityError:

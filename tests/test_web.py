@@ -3,7 +3,9 @@ from pathlib import Path
 from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from unittest.mock import patch
 import json
+import os
 import re
 import sqlite3
 import tempfile
@@ -13,6 +15,7 @@ from accounting.database import Database
 from accounting.importers import Record, Statement, finalize
 from accounting.ingest import import_statements, issue
 from accounting.review import add_item
+from accounting.read_cache import ReadCache
 from accounting.web import (
     APIError,
     LocalServer,
@@ -1010,6 +1013,58 @@ class HTTPTests(ReviewFixture):
             self.assertTrue(body)
             self.assertEqual(headers["Cache-Control"], "no-store")
             self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+
+    def test_repeated_reads_reuse_results_until_another_connection_writes(self):
+        path = "/api/bills?status=ai_reviewed_pending"
+        with patch("accounting.web.list_bills", wraps=list_bills) as query:
+            status, headers, original = self.request(path)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertEqual(self.request(path)[2], original)
+            self.assertEqual(query.call_count, 1)
+            self.assertEqual(
+                self.request(path, headers={"Origin": "https://untrusted.example"})[0], 403
+            )
+            self.assertEqual(json.loads(original)["total"], 0)
+            with self.db.batch("ai", "test", "虚构核对") as batch_id:
+                add_item(self.db, self.bill_id, "nature", "读过账单", None, [], batch_id)
+            self.assertEqual(json.loads(self.request(path)[2])["total"], 1)
+            self.assertEqual(query.call_count, 2)
+            self.assertEqual(json.loads(self.request("/api/bills?status=confirmed")[2])["total"], 0)
+            self.assertEqual(query.call_count, 3)
+
+    def test_cache_detects_a_wal_commit_and_rejects_a_racing_fill(self):
+        self.db.connection.execute("PRAGMA journal_mode=WAL")
+        cache = ReadCache(self.path)
+        try:
+            key = ("bills", ())
+            generation, _ = cache.lookup(key)
+            original_mtime = self.path.stat().st_mtime_ns
+            update_bill(self.db, self.bill_id, {"revision": 1, "notes": "虚构并发更新"})
+            self.assertEqual(self.path.stat().st_mtime_ns, original_mtime)
+            cache.remember(key, generation, b"old response")
+            next_generation, body = cache.lookup(key)
+            self.assertIsNone(body)
+            self.assertGreater(next_generation, generation)
+            cache.remember(key, next_generation, b"new response")
+            self.assertEqual(cache.lookup(key)[1], b"new response")
+        finally:
+            cache.close()
+
+    def test_replacing_database_invalidates_cached_response(self):
+        path = "/api/bills/" + self.bill_id
+        self.assertIsNone(json.loads(self.request(path)[2])["bill"]["notes"])
+        replacement = self.path.with_name("replacement.sqlite3")
+        copy = Database(replacement)
+        try:
+            self.db.connection.backup(copy.connection)
+            update_bill(copy, self.bill_id, {"revision": 1, "notes": "虚构恢复副本"})
+        finally:
+            copy.close()
+        self.db.close()
+        os.replace(replacement, self.path)
+        self.db = Database(self.path)
+        self.assertEqual(json.loads(self.request(path)[2])["bill"]["notes"], "虚构恢复副本")
 
     def test_static_routes_do_not_expose_source_or_private_files(self):
         for path in (
