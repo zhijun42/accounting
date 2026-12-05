@@ -118,7 +118,16 @@ export const categoriesSchema = z.object({
   categories: z.array(categorySchema),
 });
 export const newCategorySchema = categoriesSchema.extend({ id: z.string() });
-export const historySchema = z.object({ items: z.array(auditSchema) });
+const historyEntrySchema = auditSchema.extend({
+  bill_id: text,
+  bill_title: text,
+  can_open_bill: z.boolean(),
+});
+export const historySchema = z.object({
+  items: z.array(historyEntrySchema),
+  next_before: integer.positive().nullable(),
+});
+export type HistoryEntry = z.infer<typeof historyEntrySchema>;
 export const spendingRecordSchema = billSchema
   .pick({
     id: true,

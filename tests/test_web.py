@@ -1225,6 +1225,31 @@ class HTTPTests(ReviewFixture):
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(body)["items"])
 
+    def test_history_cards_link_review_items_and_paginate_without_repeating_rows(self):
+        with self.db.batch("ai", "test", "逐笔检查") as batch_id:
+            add_item(self.db, self.bill_id, "category", "核对虚构分类", None, [], batch_id)
+        update_bill(self.db, self.bill_id, self.expense())
+        for index in range(101):
+            update_bill(
+                self.db, self.bill_id, {"revision": index + 2, "notes": f"虚构记录 {index}"}
+            )
+        status, _, body = self.request("/api/history")
+        self.assertEqual(status, 200)
+        first = json.loads(body)
+        self.assertEqual(len(first["items"]), 100)
+        self.assertEqual(first["next_before"], first["items"][-1]["id"])
+        status, _, body = self.request(f"/api/history?before={first['next_before']}")
+        self.assertEqual(status, 200)
+        second = json.loads(body)
+        self.assertIsNone(second["next_before"])
+        self.assertTrue(all(row["id"] < first["next_before"] for row in second["items"]))
+        self.assertTrue(any(row["entity_table"] == "review_items" for row in second["items"]))
+        for row in [*first["items"], *second["items"]]:
+            self.assertEqual(row["bill_id"], self.bill_id)
+            self.assertEqual(row["bill_title"], "虚构商品 <script> 100%")
+            self.assertTrue(row["can_open_bill"])
+        self.assertEqual(self.request("/api/history?before=0")[0], 400)
+
 
 if __name__ == "__main__":
     unittest.main()

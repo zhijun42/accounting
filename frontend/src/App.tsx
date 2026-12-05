@@ -3,12 +3,12 @@ import { useBlocker, useLocation, useNavigate } from "react-router";
 import { api, errorMessage } from "./api";
 import { count } from "./format";
 import type {
-  Audit,
   BillList as List,
   BillUpdate,
   Category,
   Detail,
   Filters,
+  HistoryEntry,
   View,
 } from "./models";
 import { BillList } from "./components/BillList";
@@ -16,7 +16,7 @@ import { CategoryDialog } from "./components/CategoryDialog";
 import { CategoryManager } from "./components/CategoryManager";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { SpendingOverview } from "./components/SpendingOverview";
-import { History } from "./components/shared";
+import { HistoryCards } from "./components/HistoryCards";
 import { defaultFilters, parseRoute, routeURL, RouteContext } from "./routing";
 import type { RouteOptions, RouteState } from "./routing";
 import {
@@ -55,7 +55,8 @@ export function App() {
   const [list, setList] = useState<List | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [history, setHistory] = useState<Audit[]>([]);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [historyBefore, setHistoryBefore] = useState<number | null>(null);
   const [token, setToken] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -500,16 +501,26 @@ export function App() {
       dailyRecords: { page: 1, sort: "date" },
     });
   }
-  async function loadHistory() {
-    const request = sequence.current;
-    setLoading(true);
+  async function loadHistory(before?: number, background = false) {
+    const request = ++sequence.current;
+    if (!background) setLoading(true);
+    setError("");
     try {
-      const result = await api.history();
-      if (request === sequence.current) setHistory(result.items);
+      const result = await api.history(before);
+      if (request === sequence.current) {
+        const next = result.next_before;
+        if (before !== undefined) {
+          setHistory((previous) => [...previous, ...result.items]);
+          setHistoryBefore(next);
+        } else {
+          setHistory(result.items);
+          setHistoryBefore(next);
+        }
+      }
     } catch (error) {
       if (request === sequence.current) setError(errorMessage(error));
     } finally {
-      if (request === sequence.current) setLoading(false);
+      if (request === sequence.current && !background) setLoading(false);
     }
   }
   async function save(payload: BillUpdate) {
@@ -530,6 +541,9 @@ export function App() {
         setDetail(null);
         setAssigned(null);
         setOverviewRevision((value) => value + 1);
+        if (view === "history") {
+          await loadHistory(undefined, true);
+        }
         leaveBill();
         // A successful save must stay successful if refreshing sidebar counts fails.
         try {
@@ -603,7 +617,7 @@ export function App() {
     );
   return (
     <RouteContext.Provider value={{ route, go }}>
-      {open && view !== "history" && (
+      {open && (
         <button
           type="button"
           className={`review-backdrop${view === "bills" ? " bills-review-backdrop" : ""}`}
@@ -788,7 +802,7 @@ export function App() {
             onAdd={(parent) => setDialog({ parent, assign: false })}
           />
         )}
-        {(view === "overview" || view === "categories") && open && (
+        {view !== "bills" && open && (
           <div className="overview-review-panel">
             {reviewPanel || (
               <aside className="detail-panel" aria-label="逐笔核对">
@@ -807,12 +821,10 @@ export function App() {
             <div className="view-toolbar">
               <div>
                 <h2>最近的修改</h2>
-                <p>
-                  显示最近 100 条人工或 AI 修改；导入记录可在每笔账单中查看。
-                </p>
               </div>
               <button
                 className="quiet-button"
+                disabled={loading || saving}
                 onClick={() => {
                   if (discardAllowed()) void loadHistory();
                 }}
@@ -820,13 +832,28 @@ export function App() {
                 ↻ 刷新
               </button>
             </div>
-            <div className="history-container">
-              {loading ? (
-                "正在读取…"
-              ) : error ? (
-                <p role="alert">{error}</p>
+            <div className="history-container" aria-busy={loading}>
+              {error && <p role="alert">{error}</p>}
+              {loading && !history.length ? (
+                <p>正在读取…</p>
               ) : (
-                <History items={history} descriptions />
+                (!error || history.length > 0) && (
+                  <HistoryCards
+                    items={history}
+                    disabled={loading || saving}
+                    onOpen={select}
+                  />
+                )
+              )}
+              {historyBefore !== null && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={loading || saving}
+                  onClick={() => void loadHistory(historyBefore)}
+                >
+                  {loading ? "正在读取…" : "加载更早记录"}
+                </button>
               )}
             </div>
           </section>

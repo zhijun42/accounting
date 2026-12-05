@@ -28,6 +28,7 @@ KINDS = {
     "investment",
 }
 PROVIDERS = {"alipay", "wechat", "meituan", "icbc", "manual"}
+HISTORY_PAGE_SIZE = 100
 
 # A decision can leave every bill field unchanged, so edits alone do not prove an AI review.
 REVIEWED_BILLS = """
@@ -187,7 +188,7 @@ def list_bills(connection, parameters):
     }
 
 
-def history_rows(connection, bill_id=None):
+def history_rows(connection, bill_id=None, *, before=None, limit=HISTORY_PAGE_SIZE):
     where, values = (
         ("u.entity_table = 'bills' AND u.entity_id = ?", [bill_id])
         if bill_id
@@ -201,14 +202,34 @@ def history_rows(connection, bill_id=None):
                     json_extract(u.before_json, '$.bill_id'), '')
                 IN (SELECT bill_id FROM hidden_bills))
         )"""
+    if before is not None:
+        where += " AND u.id < ?"
+        values.append(before)
     rows = connection.execute(
         REVIEWED_BILLS
         + f"""
-        SELECT u.*, b.actor_type, b.actor_label FROM updates u
-        JOIN change_batches b ON b.id = u.batch_id
-        WHERE {where} ORDER BY u.id DESC LIMIT 100
+        , recent AS (
+            SELECT u.*, b.actor_type, b.actor_label,
+                CASE
+                    WHEN u.entity_table = 'bills' THEN u.entity_id
+                    WHEN u.entity_table IN ('review_items', 'bill_sources') THEN COALESCE(
+                        json_extract(u.after_json, '$.bill_id'),
+                        json_extract(u.before_json, '$.bill_id'))
+                    WHEN u.entity_table = 'bill_relations' THEN COALESCE(
+                        json_extract(u.after_json, '$.origin_bill_id'),
+                        json_extract(u.before_json, '$.origin_bill_id'))
+                END AS bill_id
+            FROM updates u JOIN change_batches b ON b.id = u.batch_id
+            WHERE {where} ORDER BY u.id DESC LIMIT ?
+        )
+        SELECT recent.*,
+            COALESCE(NULLIF(TRIM(d.description), ''), d.counterparty) AS bill_title,
+            d.id IS NOT NULL AND d.deleted_at IS NULL AS can_open_bill
+        FROM recent
+        LEFT JOIN bills d ON d.id = recent.bill_id AND d.kind NOT IN ('income', 'internal_transfer')
+        ORDER BY recent.id DESC
     """,
-        values,
+        [*values, limit],
     ).fetchall()
     result = []
     for row in rows:
@@ -217,8 +238,23 @@ def history_rows(connection, bill_id=None):
             item[field.removesuffix("_json")] = (
                 json.loads(item.pop(field)) if item[field] is not None else None
             )
+        item["can_open_bill"] = bool(item["can_open_bill"])
         result.append(item)
     return result
+
+
+def history_page(connection, parameters):
+    before = parameters.get("before")
+    if before is not None:
+        if not before.isascii() or not before.isdecimal() or len(before) > 16:
+            raise APIError(400, "修改记录游标不合法")
+        before = integer(int(before), 1, 2**53 - 1, "修改记录游标")
+    rows = history_rows(connection, before=before, limit=HISTORY_PAGE_SIZE + 1)
+    items = rows[:HISTORY_PAGE_SIZE]
+    return {
+        "items": items,
+        "next_before": items[-1]["id"] if len(rows) > HISTORY_PAGE_SIZE else None,
+    }
 
 
 def bill_detail(connection, bill_id, include_hidden=False):
@@ -654,7 +690,7 @@ class Handler(BaseHTTPRequestHandler):
             elif not write and path == "/api/categories":
                 result = {"categories": category_rows(db.connection)}
             elif not write and path == "/api/history":
-                result = {"items": history_rows(db.connection)}
+                result = history_page(db.connection, parameters)
             elif path.startswith("/api/bills/") and "/" not in path.removeprefix("/api/bills/"):
                 bill_id = path.removeprefix("/api/bills/")
                 result = (

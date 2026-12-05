@@ -82,13 +82,35 @@ function historyValue(field: string, value: unknown): string {
   return displayValue(value);
 }
 
-export function History({
-  items,
-  descriptions = false,
-}: {
-  items: Audit[];
-  descriptions?: boolean;
-}) {
+export function AuditChanges({ item }: { item: Audit }) {
+  if (item.operation === "update")
+    return Object.entries(fields)
+      .filter(([field]) => item.before?.[field] !== item.after?.[field])
+      .map(([field, label]) => (
+        <span key={field} className="change-line">
+          {label}：{historyValue(field, item.before?.[field])} →{" "}
+          <span>{historyValue(field, item.after?.[field])}</span>
+        </span>
+      ));
+  if (item.entity_table === "categories")
+    return (
+      <span className="change-line">
+        新增分类：<span>{displayValue(item.after?.name)}</span>
+      </span>
+    );
+  return null;
+}
+
+export function AuditMeta({ item }: { item: Audit }) {
+  return (
+    <span className="audit-meta">
+      {entities[item.entity_table] ?? item.entity_table} ·{" "}
+      {actors[item.actor_type]} · {dateText(item.created_at, true)}
+    </span>
+  );
+}
+
+export function History({ items }: { items: Audit[] }) {
   if (!items.length)
     return (
       <p className="field-help">
@@ -97,30 +119,9 @@ export function History({
     );
   return items.map((item) => (
     <article key={item.id} className="audit-entry">
-      <div className="audit-meta">
-        {entities[item.entity_table] ?? item.entity_table} ·{" "}
-        {actors[item.actor_type]} · {dateText(item.created_at, true)}
-      </div>
+      <AuditMeta item={item} />
       <p className="audit-reason">{item.reason}</p>
-      {descriptions && (item.after?.description || item.before?.description) ? (
-        <p className="field-help">
-          {displayValue(item.after?.description || item.before?.description)}
-        </p>
-      ) : null}
-      {item.operation === "update" ? (
-        Object.entries(fields)
-          .filter(([field]) => item.before?.[field] !== item.after?.[field])
-          .map(([field, label]) => (
-            <div key={field} className="change-line">
-              {label}：{historyValue(field, item.before?.[field])} →{" "}
-              <span>{historyValue(field, item.after?.[field])}</span>
-            </div>
-          ))
-      ) : item.entity_table === "categories" ? (
-        <div className="change-line">
-          新增分类：<span>{displayValue(item.after?.name)}</span>
-        </div>
-      ) : null}
+      <AuditChanges item={item} />
     </article>
   ));
 }

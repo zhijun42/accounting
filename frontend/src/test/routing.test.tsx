@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -11,6 +12,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api } from "../api";
 import { parseRoute, routeURL } from "../routing";
+import type { HistoryEntry } from "../models";
 import { bill, categories, detailFor, listFor } from "./fixtures";
 import {
   annualSpendingFor,
@@ -53,7 +55,7 @@ beforeEach(() => {
       personal_net_cents: 32800 - index,
     })),
   }));
-  vi.spyOn(api, "history").mockResolvedValue({ items: [] });
+  vi.spyOn(api, "history").mockResolvedValue({ items: [], next_before: null });
 });
 let entry = 0;
 function open(path: string) {
@@ -91,6 +93,7 @@ it.each([
     "/bills?q=%E6%94%80%E5%B2%A9",
   ],
   ["/update-history", "", "/update-history"],
+  ["/update-history", "?bill=record-0", "/update-history?bill=record-0"],
   ["/overview", "?year=2026&month=2026-09&day=21", "/overview?year=2026"],
   ["/overview", "?year=invalid&month=2026-09", "/overview?month=2026-09"],
 ])(
@@ -499,6 +502,101 @@ it("refreshes update history without adding a navigation entry", async () => {
   await user.click(screen.getByRole("button", { name: /刷新/ }));
   await waitFor(() => expect(api.history).toHaveBeenCalledTimes(2));
   expect(router.state.location.key).toBe(key);
+});
+
+const billHistoryEntry: HistoryEntry = {
+  id: 20,
+  entity_id: "record-0",
+  entity_table: "bills",
+  operation: "update",
+  reason: "本人在界面确认账单",
+  created_at: "2026-12-05T03:00:00Z",
+  actor_type: "user",
+  before: { category_path: null },
+  after: { description: "虚构已确认账单", category_path: "文化休闲" },
+  bill_id: "record-0",
+  bill_title: "虚构已确认账单",
+  can_open_bill: true,
+};
+
+it("opens the saved bill from a history card and records a correction on the same tab", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.history).mockResolvedValue({
+    items: [billHistoryEntry],
+    next_before: null,
+  });
+  const update = vi.spyOn(api, "update").mockImplementation(async () => {
+    vi.mocked(api.history).mockResolvedValue({
+      items: [
+        { ...billHistoryEntry, id: 21, reason: "更正消费分类" },
+        billHistoryEntry,
+      ],
+      next_before: null,
+    });
+    return detailFor({ ...bill, id: "record-0", revision: 2 });
+  });
+  const router = open("/update-history");
+  await user.click(
+    await screen.findByRole("button", { name: "查看账单：虚构已确认账单" }),
+  );
+  expect(router.state.location.search).toBe("?bill=record-0");
+  const panel = within(
+    await screen.findByRole("complementary", { name: "逐笔核对" }),
+  );
+  expect(panel.getByLabelText("消费大类")).toHaveValue("culture");
+  await user.selectOptions(panel.getByLabelText("消费大类"), "sport");
+  await user.click(panel.getByRole("button", { name: "保存修改" }));
+  expect(update).toHaveBeenCalledExactlyOnceWith(
+    "record-0",
+    expect.objectContaining({
+      category_id: "sport",
+      confirm: false,
+      revision: 1,
+    }),
+    "fictional-token",
+  );
+  expect(await screen.findByText("更正消费分类")).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe("/update-history");
+  expect(router.state.location.search).toBe("");
+  expect(screen.queryByLabelText("消费标题")).toBeNull();
+});
+
+it("loads earlier cards and opens one after a non-bill update", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.history)
+    .mockResolvedValueOnce({
+      items: [
+        {
+          ...billHistoryEntry,
+          entity_table: "categories",
+          bill_id: null,
+          bill_title: null,
+          can_open_bill: false,
+          reason: "添加虚构分类",
+          after: { name: "虚构分类" },
+        },
+      ],
+      next_before: 20,
+    })
+    .mockResolvedValueOnce({
+      items: [{ ...billHistoryEntry, id: 19, entity_table: "review_items" }],
+      next_before: null,
+    });
+  const router = open("/update-history");
+  expect(await screen.findByText("添加虚构分类")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /查看账单/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "加载更早记录" }));
+  expect(api.history).toHaveBeenLastCalledWith(20);
+  await user.click(
+    await screen.findByRole("button", { name: "查看账单：虚构已确认账单" }),
+  );
+  await screen.findByLabelText("消费标题");
+  await act(() => router.navigate(-1));
+  expect(screen.queryByLabelText("消费标题")).toBeNull();
+  expect(screen.getByText("添加虚构分类")).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "查看账单：虚构已确认账单" }),
+  ).toBeInTheDocument();
 });
 
 it("blocks browser back while saving, then closes via the original history entry", async () => {

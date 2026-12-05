@@ -97,7 +97,12 @@ export const api = {
     ),
   session: () => request("/api/session", sessionSchema),
   categories: () => request("/api/categories", categoriesSchema),
-  history: () => request("/api/history", historySchema),
+  history: (before?: number) =>
+    request(
+      "/api/history" +
+        (before ? "?" + new URLSearchParams({ before: String(before) }) : ""),
+      historySchema,
+    ),
   detail: (id: string) =>
     request("/api/bills/" + encodeURIComponent(id), detailSchema),
   list: (filters: Filters) => {

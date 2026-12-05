@@ -223,7 +223,7 @@ export function routeURL(route: RouteState): string {
       put("page", route.records.page, 1);
     }
   } else path = "/update-history";
-  if (route.view !== "history") put("bill", route.billId);
+  put("bill", route.billId);
   return path + (query.size ? "?" + query.toString() : "");
 }
 

@@ -1566,20 +1566,66 @@ dialog select {
 }
 .history-container {
   max-width: 850px;
-  background: #fff;
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+}
+.history-cards {
+  width: 100%;
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-card {
+  width: 100%;
+  display: grid;
+  gap: 6px;
+  padding: 16px 18px;
   border: 1px solid var(--line);
-  padding: 25px;
   border-radius: 9px;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+  overflow-wrap: anywhere;
 }
-.history-container .audit-entry {
-  padding-bottom: 26px;
-  font-size: 12px;
+button.history-card:enabled:hover {
+  border-color: #b9cbb9;
+  background: #fafcf8;
 }
-.history-container .audit-meta {
-  font-size: 10px;
+.history-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
 }
-.history-container .change-line {
+.history-card-title {
+  font-size: 14px;
+}
+.history-card-open {
+  color: #32664f;
   font-size: 11px;
+  font-weight: 600;
+}
+.history-card-unavailable {
+  color: #65746b;
+  font-size: 11px;
+}
+.history-card .audit-meta {
+  color: #68766d;
+  font-size: 11px;
+}
+.history-card .audit-reason {
+  margin: 0;
+}
+.history-card .change-line {
+  margin: 0;
+  font-size: 11px;
+}
+.audit-entry > .change-line {
+  display: block;
 }
 dialog {
   border: 1px solid var(--line);
