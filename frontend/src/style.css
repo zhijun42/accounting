@@ -1251,6 +1251,13 @@ td:last-child {
   align-items: center;
   gap: 8px;
 }
+.bill-page-actions {
+  flex-wrap: wrap;
+}
+.bill-page-actions .primary-button {
+  min-height: 28px;
+  padding: 5px 10px;
+}
 .page-jump {
   display: flex;
   align-items: center;

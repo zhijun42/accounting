@@ -69,6 +69,7 @@ export function listFor(
       ...item,
       category_name: null,
       parent_category_name: null,
+      bulk_confirmable: false,
     })),
     total: items.length,
     page: 1,

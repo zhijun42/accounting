@@ -96,7 +96,11 @@ export const detailSchema = z.object({
 });
 export const listSchema = z.object({
   items: z.array(
-    billSchema.extend({ category_name: text, parent_category_name: text }),
+    billSchema.extend({
+      category_name: text,
+      parent_category_name: text,
+      bulk_confirmable: z.boolean(),
+    }),
   ),
   total: integer.nonnegative(),
   page: integer.positive(),
@@ -109,6 +113,10 @@ export const listSchema = z.object({
     confirmed: integer.nonnegative(),
     categorized: integer.nonnegative(),
   }),
+});
+export const pageConfirmationSchema = z.object({
+  confirmed: integer.positive(),
+  skipped: integer.nonnegative(),
 });
 export const sessionSchema = z.object({
   csrf_token: z.string().min(1),

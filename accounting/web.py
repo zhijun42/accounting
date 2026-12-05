@@ -28,6 +28,7 @@ KINDS = {
     "investment",
 }
 PROVIDERS = {"alipay", "wechat", "meituan", "icbc", "manual"}
+BILL_PAGE_SIZE = 50
 HISTORY_PAGE_SIZE = 100
 
 # A decision can leave every bill field unchanged, so edits alone do not prove an AI review.
@@ -192,18 +193,29 @@ def list_bills(connection, parameters):
     rows = connection.execute(
         REVIEWED_BILLS
         + f"""
-        SELECT d.*, c.name category_name, p.name parent_category_name
+        SELECT d.*, c.name category_name, p.name parent_category_name,
+            d.review_status = 'pending' AND d.kind != 'pending'
+            AND (d.payment_status = 'settled' OR d.inclusion_status = 'excluded')
+            AND (d.kind != 'expense' OR (c.is_active = 1 AND d.direction = 'outflow'
+                AND d.amount_cents > 0))
+            AND NOT EXISTS(
+                SELECT 1 FROM review_items r WHERE r.bill_id = d.id AND r.status = 'open'
+                -- An importer's initial nature placeholder is satisfied by a saved kind.
+                AND (r.topic != 'nature' OR r.raw_record_id IS NULL)
+            ) AS bulk_confirmable
         FROM reviewed_bills d LEFT JOIN categories c ON c.id = d.category_id
         LEFT JOIN categories p ON p.id = c.parent_id
-        WHERE {where} ORDER BY d.paid_at DESC, d.id DESC LIMIT 50 OFFSET ?
+        WHERE {where} ORDER BY d.paid_at DESC, d.id DESC LIMIT ? OFFSET ?
     """,
-        [*values, (page - 1) * 50],
+        [*values, BILL_PAGE_SIZE, (page - 1) * BILL_PAGE_SIZE],
     ).fetchall()
     return {
-        "items": [bill_json(row) for row in rows],
+        "items": [
+            {**bill_json(row), "bulk_confirmable": bool(row["bulk_confirmable"])} for row in rows
+        ],
         "total": total,
         "page": page,
-        "page_size": 50,
+        "page_size": BILL_PAGE_SIZE,
         "summary": summary,
     }
 
@@ -314,6 +326,67 @@ def bill_detail(connection, bill_id, include_hidden=False):
     }
 
 
+def bill_confirmation_fields(values, amount_cents):
+    fields = {"review_status": "user_confirmed", "classification_locked": 1}
+    if values["kind"] == "expense":
+        if not values["category_id"] or values["direction"] != "outflow" or amount_cents <= 0:
+            raise APIError(400, "确认消费前请填写分类，并确保是金额大于零的支出")
+        if values["personal_base_cents"] is None:
+            fields["personal_base_cents"] = amount_cents
+    return fields
+
+
+def resolve_confirmed_bill_items(connection, bill_id, batch_id):
+    connection.execute(
+        """
+        UPDATE review_items SET status = 'resolved', resolved_batch_id = ?, updated_at = ?,
+            revision = revision + 1
+        WHERE bill_id = ? AND status = 'open'
+            AND topic IN ('nature','category','personal_share')
+        """,
+        (batch_id, now(), bill_id),
+    )
+
+
+def confirm_bill_page(db, parameters, payload):
+    submitted = payload.get("items")
+    if set(payload) != {"items"} or type(submitted) is not list:
+        raise APIError(400, "请提供当前页的账单")
+    if not 0 < len(submitted) <= BILL_PAGE_SIZE:
+        raise APIError(400, "本页最多包含 50 笔账单")
+    for item in submitted:
+        if (
+            type(item) is not dict
+            or set(item) != {"id", "revision", "bulk_confirmable"}
+            or type(item["id"]) is not str
+            or type(item["revision"]) is not int
+            or type(item["bulk_confirmable"]) is not bool
+        ):
+            raise APIError(400, "当前页的账单或版本不合法")
+
+    with db.batch("user", "local-review-ui", "本人批量确认本页账单") as batch_id:
+        page = list_bills(db.connection, parameters)["items"]
+        current = [
+            {key: row[key] for key in ("id", "revision", "bulk_confirmable")} for row in page
+        ]
+        if submitted != current:
+            raise APIError(409, "本页账单已变化，请刷新后重新核对")
+        eligible = [row for row in page if row["bulk_confirmable"]]
+        if not eligible:
+            raise APIError(400, "本页没有可以批量确认的账单")
+        for row in eligible:
+            identifier = row["id"]
+            db.explain(
+                "本人批量确认本页账单",
+                [{"bill_id": identifier, "previous_revision": row["revision"]}],
+            )
+            fields = bill_confirmation_fields(row, row["amount_cents"])
+            update_bill_fields(db, identifier, row["revision"], fields)
+            resolve_confirmed_bill_items(db.connection, identifier, batch_id)
+    pending = sum(row["review_status"] == "pending" for row in page)
+    return {"confirmed": len(eligible), "skipped": pending - len(eligible)}
+
+
 def update_bill(db, bill_id, payload):
     allowed = {
         "revision",
@@ -384,19 +457,10 @@ def update_bill(db, bill_id, payload):
         )
         if values["kind"] == "pending":
             review_status = "pending"
-        if review_status != "pending" and values["kind"] == "expense":
-            if (
-                not values["category_id"]
-                or values["direction"] != "outflow"
-                or old["amount_cents"] <= 0
-            ):
-                raise APIError(400, "确认消费前请填写分类，并确保是金额大于零的支出")
-            if values["personal_base_cents"] is None:
-                values["personal_base_cents"] = old["amount_cents"]
-        values.update(
-            review_status=review_status,
-            classification_locked=int(review_status == "user_confirmed"),
-        )
+        if review_status != "pending":
+            values.update(bill_confirmation_fields(values, old["amount_cents"]))
+        else:
+            values.update(review_status="pending", classification_locked=0)
         changed = {key: value for key, value in values.items() if value != old[key]}
         if changed:
             db.explain(
@@ -405,15 +469,7 @@ def update_bill(db, bill_id, payload):
             )
             update_bill_fields(db, bill_id, revision, changed)
         if confirm:
-            db.connection.execute(
-                """
-                UPDATE review_items SET status = 'resolved', resolved_batch_id = ?, updated_at = ?,
-                    revision = revision + 1
-                WHERE bill_id = ? AND status = 'open'
-                    AND topic IN ('nature','category','personal_share')
-            """,
-                (batch_id, now(), bill_id),
-            )
+            resolve_confirmed_bill_items(db.connection, bill_id, batch_id)
     # The editor needs a successful response before refreshing a bill that has just become hidden.
     return bill_detail(db.connection, bill_id, include_hidden=True)
 
@@ -771,6 +827,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = update_monthly_spending_filter(db, payload)
             elif not write and path == "/api/history":
                 result = history_page(db.connection, parameters)
+            elif write and path == "/api/bills/confirm-page":
+                result = confirm_bill_page(db, parameters, payload)
             elif path.startswith("/api/bills/") and "/" not in path.removeprefix("/api/bills/"):
                 bill_id = path.removeprefix("/api/bills/")
                 result = (

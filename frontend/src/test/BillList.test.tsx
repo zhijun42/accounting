@@ -26,6 +26,7 @@ function setup(overrides: Partial<ComponentProps<typeof BillList>> = {}) {
       onSearch={vi.fn()}
       onSelect={vi.fn()}
       onRefresh={vi.fn()}
+      onConfirmPage={vi.fn()}
       {...overrides}
     />,
   );

@@ -31,6 +31,7 @@ type Props = {
   scrollRestore?: { top: number } | null;
   onSelect: (id: string) => void;
   onRefresh: () => void;
+  onConfirmPage: () => void;
 };
 
 export function BillList({
@@ -46,10 +47,15 @@ export function BillList({
   scrollRestore,
   onSelect,
   onRefresh,
+  onConfirmPage,
 }: Props) {
   const [search, setSearch] = useState(filters.q);
   const [pageInput, setPageInput] = useState(String(filters.page));
   const pages = list ? Math.max(1, Math.ceil(list.total / list.page_size)) : 1;
+  const confirmable =
+    list?.items.filter((bill) => bill.bulk_confirmable).length ?? 0;
+  const pending =
+    list?.items.filter((bill) => bill.review_status === "pending").length ?? 0;
   const scroller = useRef<HTMLDivElement>(null);
   const scrollPosition = useRef(0);
   const filterKey = JSON.stringify(filters);
@@ -306,6 +312,10 @@ export function BillList({
                       >
                         {reviewLabel(bill)}
                       </span>
+                      {bill.review_status === "pending" &&
+                        !bill.bulk_confirmable && (
+                          <small className="amount-note">需逐笔核对</small>
+                        )}
                     </td>
                     <td
                       className={`amount-cell${bill.direction === "inflow" ? " inflow" : ""}`}
@@ -328,11 +338,28 @@ export function BillList({
         </table>
       </div>
       <footer className="pagination">
-        <span>
-          {list?.total
-            ? `第 ${(list.page - 1) * list.page_size + 1}—${Math.min(list.page * list.page_size, list.total)} 条 · 共 ${count(list.total)} 条`
-            : "没有匹配的记录"}
-        </span>
+        <div className="bill-page-actions">
+          <span>
+            {list?.total
+              ? `第 ${(list.page - 1) * list.page_size + 1}—${Math.min(list.page * list.page_size, list.total)} 条 · 共 ${count(list.total)} 条`
+              : "没有匹配的记录"}
+          </span>
+          {pending > 0 && !error && (
+            <>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={loading || saving || confirmable === 0}
+                onClick={onConfirmPage}
+              >
+                确认本页（{confirmable} 笔）
+              </button>
+              {pending > confirmable && (
+                <span>{pending - confirmable} 笔需逐笔核对</span>
+              )}
+            </>
+          )}
+        </div>
         <div>
           <button
             className="icon-button"

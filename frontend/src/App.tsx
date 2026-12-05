@@ -204,6 +204,7 @@ export function App() {
       prefer: string | null = null,
       preserved: Detail | null = null,
       chooseDetail = true,
+      resetBillScroll = false,
     ) => {
       const requestedFilters = JSON.stringify(next);
       const request = ++sequence.current;
@@ -240,7 +241,9 @@ export function App() {
         }
         if (request !== sequence.current) return null;
         if (
-          (useMonthlyDefault || needsClamping) &&
+          (useMonthlyDefault ||
+            needsClamping ||
+            (resetBillScroll && routeRef.current.billId)) &&
           routeRef.current.view === "bills" &&
           JSON.stringify(routeRef.current.filters) === requestedFilters
         ) {
@@ -248,6 +251,7 @@ export function App() {
             ...routeRef.current,
             filters: next,
             useMonthlyStatusDefault: false,
+            ...(resetBillScroll ? { billId: null } : {}),
           };
           appliedRoute.current = resolved;
           bypass.current = true;
@@ -257,6 +261,7 @@ export function App() {
               state: {
                 ...locationRef.current.state,
                 scrollFrom: locationRef.current.key,
+                ...(resetBillScroll ? { resetScroll: ["bills"] } : {}),
               },
             }),
           ).finally(() => {
@@ -265,6 +270,7 @@ export function App() {
         }
         setFilters(next);
         setList(result);
+        if (resetBillScroll) setScrollRestore({ top: 0 });
         const id = chooseDetail
           ? prefer && routeRef.current.billId === prefer
             ? prefer
@@ -532,6 +538,34 @@ export function App() {
       if (request === sequence.current) setError(errorMessage(error));
     } finally {
       if (request === sequence.current && !background) setLoading(false);
+    }
+  }
+  async function confirmPage() {
+    if (!list || !token || loading || busy.current) return;
+    const eligible = list.items.filter((bill) => bill.bulk_confirmable).length;
+    if (!eligible) return;
+    if (modified.current || modalModified.current) {
+      setNotice("请先保存或关闭正在编辑的账单，再确认本页。");
+      return;
+    }
+    busy.current = true;
+    setSaving(true);
+    try {
+      const result = await api.confirmPage(filters, list.items, token);
+      setOpen(false);
+      setAssigned(null);
+      const refreshed = await loadList(filters, null, null, false, true);
+      const skipped = result.skipped
+        ? `，另有 ${result.skipped} 笔需逐笔核对`
+        : "";
+      setNotice(
+        `已确认 ${result.confirmed} 笔${skipped}。${refreshed ? "" : "列表刷新失败，可点击刷新。"}`,
+      );
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      busy.current = false;
+      setSaving(false);
     }
   }
   async function save(payload: BillUpdate) {
@@ -848,6 +882,7 @@ export function App() {
                 }
                 scrollRestore={scrollRestore}
                 onSelect={(id) => void select(id)}
+                onConfirmPage={() => void confirmPage()}
                 onRefresh={() => {
                   if (discardAllowed()) {
                     if (token) void loadList(filters, detail?.bill.id ?? null);

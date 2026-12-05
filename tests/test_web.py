@@ -1023,6 +1023,72 @@ class HTTPTests(ReviewFixture):
         with response:
             return response.status, response.headers, response.read()
 
+    def test_bulk_confirmation_uses_exact_page_and_leaves_questions_pending(self):
+        source = fictional_statements()[0].records[0]
+        records = [
+            replace(
+                source,
+                transaction_id=f"page-test-{i}",
+                occurred_at="2026-06-02T04:00:00Z",
+                payload={"number": i},
+            )
+            for i in range(50)
+        ]
+        import_statements(
+            self.db,
+            [finalize(Statement(Path("test.csv"), "test-hash", "alipay", records))],
+        )
+        eligible = self.db.connection.execute(
+            "SELECT id FROM bills ORDER BY paid_at DESC, id DESC LIMIT 2"
+        ).fetchall()
+        confirmed_id, skipped_id = (row["id"] for row in eligible)
+        update_bill(self.db, confirmed_id, self.expense(confirm=False, personal_base_cents=None))
+        update_bill(self.db, skipped_id, self.expense(confirm=False))
+        update_bill(self.db, self.bill_id, self.expense(confirm=False, personal_base_cents=200))
+        with self.db.batch("ai", "test", "虚构分摊问题") as batch_id:
+            add_item(self.db, skipped_id, "personal_share", "请核对金额", None, [], batch_id)
+
+        query = "?page=1&status=pending"
+        endpoint = "/api/bills/confirm-page" + query
+        items = json.loads(self.request("/api/bills" + query)[2])["items"]
+        self.assertEqual(len(items), 50)
+        self.assertTrue(items[0]["bulk_confirmable"])
+        self.assertFalse(items[1]["bulk_confirmable"])
+        payload = {
+            "items": [
+                {key: row[key] for key in ("id", "revision", "bulk_confirmable")} for row in items
+            ]
+        }
+        self.assertEqual(self.request(endpoint, payload, {"X-Accounting-CSRF": ""})[0], 403)
+        self.assertEqual(self.request(endpoint, {"items": payload["items"][:-1]})[0], 409)
+        status, _, body = self.request(endpoint, payload)
+        self.assertEqual(status, 200)
+        ids = {row["id"] for row in items}
+        self.assertNotIn(self.bill_id, ids)
+        confirmed = sum(row["bulk_confirmable"] for row in items)
+        self.assertEqual(json.loads(body), {"confirmed": confirmed, "skipped": 50 - confirmed})
+        self.assertEqual(self.request(endpoint, payload)[0], 409)
+        for identifier in (confirmed_id, skipped_id, self.bill_id):
+            row = bill_detail(self.db.connection, identifier)["bill"]
+            expected = identifier in ids and identifier != skipped_id
+            self.assertEqual(row["review_status"], "user_confirmed" if expected else "pending")
+        confirmed_bill = bill_detail(self.db.connection, confirmed_id)
+        self.assertEqual(confirmed_bill["bill"]["personal_base_cents"], 1200)
+        self.assertEqual(confirmed_bill["bill"]["classification_locked"], 1)
+        self.assertEqual(confirmed_bill["history"][0]["reason"], "本人批量确认本页账单")
+        self.assertTrue(bill_detail(self.db.connection, skipped_id)["review_items"])
+
+    def test_bulk_confirmation_refuses_to_apply_when_questions_arrive_after_loading(self):
+        update_bill(self.db, self.bill_id, self.expense(confirm=False))
+        rows = json.loads(self.request("/api/bills")[2])["items"]
+        items = [{key: row[key] for key in ("id", "revision", "bulk_confirmable")} for row in rows]
+        with self.db.batch("ai", "test", "虚构退款问题") as batch_id:
+            add_item(self.db, self.bill_id, "refund_allocation", "请核对退款", None, [], batch_id)
+        self.assertEqual(self.request("/api/bills/confirm-page", {"items": items})[0], 409)
+        self.assertEqual(
+            bill_detail(self.db.connection, self.bill_id)["bill"]["review_status"], "pending"
+        )
+
     def test_static_assets_have_no_store_and_strict_csp(self):
         status, _, html = self.request("/")
         self.assertEqual(status, 200, "Run make build-ui before HTTP tests")

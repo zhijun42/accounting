@@ -59,6 +59,7 @@ export function useHistoryScroll(ready: boolean) {
   const currentKey = useRef(location.key);
   const restoring = useRef(true);
   const target = useRef<ScrollSnapshot | undefined>(undefined);
+  const resetRegions = useRef<string[]>([]);
   useLayoutEffect(() => {
     currentKey.current = location.key;
     restoring.current = true;
@@ -68,14 +69,7 @@ export function useHistoryScroll(ready: boolean) {
     target.current = saved ?? (source ? remembered(source) : undefined);
     const resets =
       (location.state as { resetScroll?: string[] } | null)?.resetScroll ?? [];
-    if (!saved && target.current && resets.length)
-      target.current = {
-        ...target.current,
-        regions: {
-          ...target.current.regions,
-          ...Object.fromEntries(resets.map((key) => [key, 0])),
-        },
-      };
+    resetRegions.current = saved ? [] : resets;
   }, [location.key, location.state]);
   useLayoutEffect(() => {
     if (!ready || !restoring.current) return;
@@ -83,13 +77,17 @@ export function useHistoryScroll(ready: boolean) {
     document
       .querySelectorAll<HTMLElement>("[data-scroll-key]")
       .forEach((element) => {
-        const value = snapshot?.regions[element.dataset.scrollKey!];
+        const key = element.dataset.scrollKey!;
+        const value = resetRegions.current.includes(key)
+          ? 0
+          : snapshot?.regions[key];
         element.scrollTop =
           typeof value === "number" && Number.isFinite(value) ? value : 0;
       });
     if (window.scrollY !== (snapshot?.window ?? 0))
       window.scrollTo(0, snapshot?.window ?? 0);
     restoring.current = false;
+    resetRegions.current = [];
   });
   useLayoutEffect(() => {
     const previous = window.history.scrollRestoration;

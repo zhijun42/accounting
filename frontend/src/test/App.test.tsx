@@ -416,6 +416,70 @@ it("keeps paging through bills in the records-first layout", async () => {
     ),
   );
 });
+it("confirms the displayed page and reloads the same pending filter from the top", async () => {
+  const user = userEvent.setup();
+  const ready = {
+    ...bill,
+    kind: "expense" as const,
+    category_id: "culture",
+    ai_reviewed: true,
+  };
+  const unresolved = { ...bill, id: "needs-review", description: "虚构分摊" };
+  const displayed = listFor([ready, unresolved]);
+  displayed.items[0]!.bulk_confirmable = true;
+  vi.mocked(api.list).mockResolvedValue(displayed);
+  const confirmPage = vi
+    .spyOn(api, "confirmPage")
+    .mockImplementation(async () => {
+      vi.mocked(api.list).mockResolvedValue(listFor([unresolved]));
+      return { confirmed: 1, skipped: 1 };
+    });
+  render(<App />);
+  await screen.findByLabelText("消费标题");
+  await user.selectOptions(screen.getByLabelText("支付日期范围"), "11");
+  await screen.findByLabelText("消费标题");
+  await user.selectOptions(
+    screen.getByLabelText("核对状态筛选"),
+    "ai_reviewed_pending",
+  );
+  await screen.findByLabelText("消费标题");
+  const scroller = screen.getByRole("region", { name: "滚动账单记录" });
+  scroller.scrollTop = 500;
+  fireEvent.scroll(scroller);
+  await user.click(screen.getByRole("button", { name: "确认本页（1 笔）" }));
+  expect(confirmPage).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      status: "ai_reviewed_pending",
+      period: "11",
+      page: 1,
+    }),
+    displayed.items,
+    "fictional-token",
+  );
+  expect(
+    await screen.findByText("已确认 1 笔，另有 1 笔需逐笔核对。"),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("row", { name: /虚构分摊/ })).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "确认本页（0 笔）" }),
+  ).toBeDisabled();
+  expect(scroller.scrollTop).toBe(0);
+});
+
+it("asks the user to finish an unsaved draft before confirming the page", async () => {
+  const user = userEvent.setup();
+  const displayed = listFor([bill]);
+  displayed.items[0]!.bulk_confirmable = true;
+  vi.mocked(api.list).mockResolvedValue(displayed);
+  const confirmPage = vi.spyOn(api, "confirmPage");
+  render(<App />);
+  const notes = await screen.findByLabelText("给这笔记录留个备注");
+  await user.type(notes, "未保存");
+  await user.click(screen.getByRole("button", { name: "确认本页（1 笔）" }));
+  expect(confirmPage).not.toHaveBeenCalled();
+  expect(notes).toHaveValue("未保存");
+  expect(screen.getByRole("status")).toHaveTextContent("请先保存或关闭");
+});
 it("jumps directly to a page using Enter, preserving filters and resetting scroll", async () => {
   const user = userEvent.setup();
   vi.mocked(api.list).mockImplementation(async (filters) => ({

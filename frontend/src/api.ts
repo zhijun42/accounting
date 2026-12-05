@@ -9,10 +9,11 @@ import {
   historySchema,
   listSchema,
   newCategorySchema,
+  pageConfirmationSchema,
   sessionSchema,
   spendingSchema,
 } from "./models";
-import type { BillUpdate, Filters } from "./models";
+import type { BillList, BillUpdate, Filters } from "./models";
 
 export class APIError extends Error {
   constructor(
@@ -85,6 +86,20 @@ export function dateRange(period: string): [string, string] {
   return [`2026-${period}-01`, `2026-${period}-${last}`];
 }
 
+function billQuery(filters: Filters) {
+  const [start, end] = dateRange(filters.period);
+  return new URLSearchParams({
+    start,
+    end,
+    status: filters.status,
+    provider: filters.provider,
+    kind: filters.kind,
+    category: filters.category,
+    q: filters.q,
+    page: String(filters.page),
+  });
+}
+
 export const api = {
   updateSpendingFilter: (
     month: string,
@@ -119,20 +134,21 @@ export const api = {
     ),
   detail: (id: string) =>
     request("/api/bills/" + encodeURIComponent(id), detailSchema),
-  list: (filters: Filters) => {
-    const [start, end] = dateRange(filters.period);
-    const query = new URLSearchParams({
-      start,
-      end,
-      status: filters.status,
-      provider: filters.provider,
-      kind: filters.kind,
-      category: filters.category,
-      q: filters.q,
-      page: String(filters.page),
-    });
-    return request("/api/bills?" + query, listSchema);
-  },
+  list: (filters: Filters) =>
+    request("/api/bills?" + billQuery(filters), listSchema),
+  confirmPage: (filters: Filters, items: BillList["items"], token: string) =>
+    request(
+      "/api/bills/confirm-page?" + billQuery(filters),
+      pageConfirmationSchema,
+      token,
+      {
+        items: items.map(({ id, revision, bulk_confirmable }) => ({
+          id,
+          revision,
+          bulk_confirmable,
+        })),
+      },
+    ),
   update: (id: string, payload: BillUpdate, token: string) =>
     request(
       "/api/bills/" + encodeURIComponent(id),

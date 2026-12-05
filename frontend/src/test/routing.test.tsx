@@ -554,6 +554,54 @@ it("uses month-wide pending counts before applying other filters", async () => {
   );
 });
 
+it.each([
+  { status: "all", page: 1, afterPage: 1, openedBill: false },
+  { status: "pending", page: 1, afterPage: 1, openedBill: false },
+  { status: "pending", page: 1, afterPage: 1, openedBill: true },
+  { status: "pending", page: 2, afterPage: 1, openedBill: false },
+])(
+  "returns to the top after confirming the displayed page (%j)",
+  async ({ status, page, afterPage, openedBill }) => {
+    const user = userEvent.setup();
+    const shown = listFor([bill]);
+    shown.items[0]!.bulk_confirmable = true;
+    let confirmed = false;
+    vi.mocked(api.list).mockImplementation(async (filters) => ({
+      ...(confirmed
+        ? listFor([{ ...bill, id: "remaining", description: "虚构剩余账单" }])
+        : shown),
+      page: filters.page,
+      total: confirmed ? 1 : 51,
+    }));
+    vi.spyOn(api, "confirmPage").mockImplementation(async () => {
+      confirmed = true;
+      return { confirmed: 1, skipped: 0 };
+    });
+    const router = open(`/bills?status=${status}&period=11&page=${page}`);
+    await screen.findByLabelText("消费标题");
+    if (openedBill) {
+      await user.click(screen.getByRole("row", { name: /虚构演出/ }));
+      await screen.findByLabelText("消费标题");
+      expect(router.state.location.search).toContain("bill=fictional-first");
+    }
+    const scroller = screen.getByRole("region", { name: "滚动账单记录" });
+    scroller.scrollTop = 1200;
+    fireEvent.scroll(scroller);
+    await user.click(screen.getByRole("button", { name: "确认本页（1 笔）" }));
+    await screen.findByText("已确认 1 笔。");
+    expect(
+      screen.getByRole("row", { name: /虚构剩余账单/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("支付日期范围")).toHaveValue("11");
+    expect(screen.getByLabelText("核对状态筛选")).toHaveValue(status);
+    expect(screen.getByLabelText("跳转页码")).toHaveValue(afterPage);
+    expect(scroller.scrollTop).toBe(0);
+    if (openedBill || page !== afterPage) {
+      expect(router.state.location.state?.resetScroll).toContain("bills");
+    }
+  },
+);
+
 it("records status changes, omits the default and restores paging and scroll on back", async () => {
   const user = userEvent.setup();
   const router = open("/bills?provider=wechat&category=unclassified&page=2");
