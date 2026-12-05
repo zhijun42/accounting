@@ -219,7 +219,6 @@ export function CategoryManager({
             currentData && (
               <SpendingRecords
                 key={current.id}
-                defaultSort="amount"
                 records={currentData.records}
                 selected={selectedBill}
                 disabled={saving || loading}

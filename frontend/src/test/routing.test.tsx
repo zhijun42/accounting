@@ -84,9 +84,14 @@ it.each([
   [
     "/overview",
     "?month=2026-09&day=21&category=culture&sort=amount&page=1&daySort=date&dayPage=1",
-    "/overview?month=2026-09&day=21&category=culture",
+    "/overview?month=2026-09&day=21",
   ],
   ["/overview", "?month=2026-02&day=30", "/overview?month=2026-02"],
+  [
+    "/overview",
+    "?month=2026-09&day=21&daySort=amount&dayPage=2",
+    "/overview?month=2026-09&day=21&dayPage=2",
+  ],
   [
     "/bills",
     "?page=-1&provider=bad&q=%E6%94%80%E5%B2%A9",
@@ -109,25 +114,25 @@ it("redirects root by replacing it, and navigates views using browser back and f
   await screen.findByLabelText("本月总消费");
   expect(router.state.location.pathname).toBe("/overview");
   expect(router.state.historyAction).toBe("REPLACE");
-  await user.click(screen.getByRole("button", { name: /分类管理/ }));
-  expect(router.state.location.pathname).toBe("/categories");
-  await user.click(
-    await screen.findByRole("button", { name: "查看文化休闲消费" }),
-  );
-  await screen.findByRole("row", { name: /虚构消费0，/ });
-  expect(router.state.location.pathname).toBe("/categories/culture");
-  expect(router.state.location.search).toBe("");
+  await user.click(screen.getByRole("button", { name: "账单核对" }));
+  expect(router.state.location.pathname).toBe("/bills");
+  await screen.findByRole("region", { name: "滚动账单记录" });
+  await user.click(screen.getByRole("button", { name: /消费概览/ }));
+  expect(router.state.location.pathname).toBe("/overview");
+  await user.click(await screen.findByRole("button", { name: /^文化休闲，/ }));
+  await screen.findByRole("row", { name: /虚构秋日演出/ });
+  expect(router.state.location.search).toBe("?month=2026-09&category=culture");
   await act(async () => {
     await router.navigate(-1);
   });
   expect(
-    await screen.findByRole("button", { name: "查看运动户外消费" }),
+    await screen.findByRole("heading", { name: "消费明细" }),
   ).toBeInTheDocument();
   await act(async () => {
     await router.navigate(1);
   });
   expect(
-    await screen.findByRole("row", { name: /虚构消费0，/ }),
+    await screen.findByRole("row", { name: /虚构秋日演出/ }),
   ).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /修改记录/ }));
   expect(router.state.location.pathname).toBe("/update-history");
@@ -136,7 +141,7 @@ it("redirects root by replacing it, and navigates views using browser back and f
   ).toBeInTheDocument();
 });
 
-it("opens a day deep link with day=21, preserving month and expanded category", async () => {
+it("opens only the day detail when an old link includes both day and category", async () => {
   const router = open("/overview?month=2026-09&day=21&category=culture");
   await screen.findByLabelText("本月总消费");
   expect(screen.getByRole("button", { name: /2026-09-21，/ })).toHaveAttribute(
@@ -146,13 +151,12 @@ it("opens a day deep link with day=21, preserving month and expanded category", 
   expect(
     screen.getByRole("heading", { name: "2026-09-21 的消费" }),
   ).toBeInTheDocument();
-  expect(
-    screen.getByRole("button", { name: "查看文化休闲消费明细" }),
-  ).toHaveAttribute("aria-expanded", "true");
-  expect(api.spending).toHaveBeenCalledWith("2026-09");
-  expect(router.state.location.search).toBe(
-    "?month=2026-09&day=21&category=culture",
+  expect(screen.getByRole("button", { name: /^文化休闲，/ })).toHaveAttribute(
+    "aria-expanded",
+    "false",
   );
+  expect(api.spending).toHaveBeenCalledWith("2026-09");
+  expect(router.state.location.search).toBe("?month=2026-09&day=21");
 });
 
 it("defaults to monthly spending and remembers the month when switching periods", async () => {
@@ -200,17 +204,20 @@ it("opens annual category deep links and restores the year after returning from 
   expect(screen.getByRole("row", { name: /虚构秋日演出/ })).toBeInTheDocument();
 });
 
-it("records day expansion and returns to the prior calendar with browser back", async () => {
+it("restores the previous category detail when going back from a day", async () => {
   const user = userEvent.setup();
-  const router = open("/overview?month=2026-09");
+  const router = open("/overview?month=2026-09&category=culture");
   await user.click(await screen.findByRole("button", { name: /2026-09-11，/ }));
   expect(router.state.location.search).toBe("?month=2026-09&day=11");
+  expect(screen.queryByRole("combobox", { name: "消费明细排序" })).toBeNull();
   await act(async () => {
     await router.navigate(-1);
   });
   expect(
     screen.queryByRole("heading", { name: "2026-09-11 的消费" }),
   ).toBeNull();
+  expect(router.state.location.search).toBe("?month=2026-09&category=culture");
+  expect(screen.getByRole("heading", { name: "文化休闲" })).toBeInTheDocument();
 });
 
 it("restores category paging, sort and nested scroll when returning from a bill", async () => {

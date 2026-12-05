@@ -498,7 +498,7 @@ export function App() {
       child: null,
       billId: null,
       records: { page: 1, sort: "amount" },
-      dailyRecords: { page: 1, sort: "date" },
+      dailyPage: 1,
     });
   }
   async function loadHistory(before?: number, background = false) {

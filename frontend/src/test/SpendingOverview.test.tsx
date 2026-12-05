@@ -10,7 +10,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { TestApp as App } from "./renderApp";
 import { api } from "../api";
-import { SpendingOverview } from "../components/SpendingOverview";
+import {
+  SpendingOverview,
+  SpendingRecords,
+} from "../components/SpendingOverview";
 import type { Detail, Spending } from "../models";
 import { bill, categories, detailFor, listFor } from "./fixtures";
 import { spendingFor, spendingRecord } from "./spendingFixtures";
@@ -44,9 +47,7 @@ it("shows consistent monthly, daily and category amounts using usage dates", asy
     screen.getByLabelText("消费月份"),
   );
   expect(screen.queryByText("让消费回到生活发生的那一天")).toBeNull();
-  await user.click(
-    screen.getByRole("button", { name: "查看文化休闲消费明细" }),
-  );
+  await user.click(screen.getByRole("button", { name: /^文化休闲，/ }));
   const row = screen.getByRole("row", { name: /虚构秋日演出/ });
   expect(row).toHaveTextContent("2026-09-11");
   expect(row).not.toHaveTextContent("2026-08-01");
@@ -74,7 +75,7 @@ it.each(["daily", "category"])(
     render(overview());
     await user.click(
       await screen.findByRole("button", {
-        name: view === "daily" ? /2026-09-11，/ : "查看文化休闲消费明细",
+        name: view === "daily" ? /2026-09-11，/ : /^文化休闲，/,
       }),
     );
     const row = screen.getByRole("row", { name: /虚构秋日演出/ });
@@ -85,7 +86,7 @@ it.each(["daily", "category"])(
     ).toBeInTheDocument();
   },
 );
-it("shows a segment tooltip and opens and scrolls to that category on every click", async () => {
+it("shows one segment tooltip and switches the same panel between category and day", async () => {
   const user = userEvent.setup();
   vi.mocked(api.spending).mockResolvedValue(
     spendingFor([
@@ -103,27 +104,42 @@ it("shows a segment tooltip and opens and scrolls to that category on every clic
     ]),
   );
   render(overview());
-  const chart = await screen.findByRole("group", {
+  const calendar = await screen.findByRole("region", { name: "每日消费" });
+  const chart = within(calendar).getByRole("group", {
     name: "本月各消费类别金额占比",
   });
   const segment = within(chart).getByRole("button", { name: /餐饮美食，/ });
-  const category = screen.getByRole("button", { name: "查看餐饮美食消费明细" });
-  const scroll = vi.fn();
-  category.parentElement!.scrollIntoView = scroll;
+  const detail = screen.getByRole("region", { name: "消费明细" });
+  const day = within(calendar).getByRole("button", { name: /^2026-09-11，/ });
   await user.hover(segment);
   expect(screen.getByRole("tooltip")).toHaveTextContent(
     "餐饮美食 · 3.0% · ¥10.00",
   );
+  expect(segment.querySelector("title")).toBeNull();
   await user.unhover(segment);
   expect(screen.queryByRole("tooltip")).toBeNull();
   await user.click(segment);
-  expect(category).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("row", { name: /虚构午餐/ })).toBeInTheDocument();
+  expect(segment).toHaveAttribute("aria-expanded", "true");
+  expect(
+    within(detail).getByRole("row", { name: /虚构午餐/ }),
+  ).toBeInTheDocument();
   expect(screen.queryByRole("row", { name: /虚构秋日演出/ })).toBeNull();
-  expect(scroll).toHaveBeenCalledWith({ block: "start" });
+  await user.click(day);
+  expect(segment).toHaveAttribute("aria-expanded", "false");
+  expect(day).toHaveAttribute("aria-pressed", "true");
+  expect(
+    within(detail).getByRole("heading", { name: "2026-09-11 的消费" }),
+  ).toBeInTheDocument();
+  expect(
+    within(detail).getByRole("row", { name: /虚构秋日演出/ }),
+  ).toBeInTheDocument();
+  expect(within(calendar).queryByRole("table")).toBeNull();
   await user.click(segment);
-  expect(category).toHaveAttribute("aria-expanded", "true");
-  expect(scroll).toHaveBeenCalledTimes(2);
+  expect(day).toHaveAttribute("aria-pressed", "false");
+  expect(
+    within(detail).getByRole("heading", { name: "餐饮美食" }),
+  ).toBeInTheDocument();
+  expect(screen.getAllByRole("table")).toHaveLength(1);
 });
 it("makes ring sectors keyboard accessible and ignores them while saving", async () => {
   const rendered = render(overview());
@@ -136,7 +152,7 @@ it("makes ring sectors keyboard accessible and ignores them while saving", async
   expect(screen.getByRole("tooltip")).toHaveTextContent("文化休闲");
   fireEvent.keyDown(segment, { key: "Enter" });
   expect(screen.getByRole("row", { name: /虚构秋日演出/ })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "查看文化休闲消费明细" }));
+  fireEvent.click(screen.getByRole("button", { name: "清除选择" }));
   rendered.rerender(overview({ saving: true }));
   expect(segment).toHaveAttribute("aria-disabled", "true");
   expect(segment).toHaveAttribute("tabindex", "-1");
@@ -183,40 +199,68 @@ it.each([
     );
   },
 );
-it.each(["category", "daily"])(
-  "defaults %s records to the appropriate sort and allows switching",
-  async (view) => {
-    const user = userEvent.setup();
-    vi.mocked(api.spending).mockResolvedValue(
-      spendingFor([
-        spendingRecord,
+it("keeps both sort choices for category details and defaults to amount", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.spending).mockResolvedValue(
+    spendingFor([
+      spendingRecord,
+      {
+        ...spendingRecord,
+        id: "cheaper-later",
+        description: "虚构较新小额消费",
+        personal_net_cents: 1000,
+        paid_at: "2026-09-11T10:00:00Z",
+      },
+    ]),
+  );
+  render(overview());
+  await user.click(
+    await screen.findByRole("button", {
+      name: /^文化休闲，/,
+    }),
+  );
+  const sort = screen.getByLabelText("消费明细排序");
+  expect(sort).toHaveValue("amount");
+  const first = () => screen.getAllByRole("row")[1];
+  expect(first()).toHaveTextContent("虚构秋日演出");
+  await user.selectOptions(sort, "date");
+  expect(first()).toHaveTextContent("虚构较新小额消费");
+});
+
+it("renders daily spending records in descending personal net amount without a sort control", () => {
+  render(
+    <SpendingRecords
+      scope="daily"
+      records={[
         {
           ...spendingRecord,
           id: "cheaper-later",
-          description: "虚构较新小额消费",
+          description: "虚构小额消费",
+          amount_cents: 90000,
           personal_net_cents: 1000,
           paid_at: "2026-09-11T10:00:00Z",
         },
-      ]),
-    );
-    render(overview());
-    await user.click(
-      await screen.findByRole("button", {
-        name: view === "category" ? "查看文化休闲消费明细" : /2026-09-11，/,
-      }),
-    );
-    const sort = screen.getByLabelText("消费明细排序");
-    expect(sort).toHaveValue(view === "category" ? "amount" : "date");
-    const first = () => screen.getAllByRole("row")[1];
-    expect(first()).toHaveTextContent(
-      view === "category" ? "虚构秋日演出" : "虚构较新小额消费",
-    );
-    await user.selectOptions(sort, view === "category" ? "date" : "amount");
-    expect(first()).toHaveTextContent(
-      view === "category" ? "虚构较新小额消费" : "虚构秋日演出",
-    );
-  },
-);
+        {
+          ...spendingRecord,
+          id: "medium",
+          description: "虚构中额消费",
+          personal_net_cents: 20000,
+        },
+        spendingRecord,
+      ]}
+      selected={null}
+      disabled={false}
+      onSelect={vi.fn()}
+    />,
+  );
+  expect(screen.queryByRole("combobox", { name: "消费明细排序" })).toBeNull();
+  const rows = within(screen.getByRole("table")).getAllByRole("row");
+  expect(rows.slice(1).map((row) => row.getAttribute("aria-label"))).toEqual([
+    "虚构秋日演出，¥328.00",
+    "虚构中额消费，¥200.00",
+    "虚构小额消费，¥10.00",
+  ]);
+});
 it("filters child categories without changing the month's total", async () => {
   const user = userEvent.setup();
   vi.mocked(api.spending).mockResolvedValue(
@@ -243,9 +287,7 @@ it("filters child categories without changing the month's total", async () => {
     ]),
   );
   render(overview());
-  await user.click(
-    await screen.findByRole("button", { name: "查看运动户外消费明细" }),
-  );
+  await user.click(await screen.findByRole("button", { name: /^运动户外，/ }));
   await user.click(screen.getByRole("button", { name: /游泳¥/ }));
   expect(screen.getByRole("row", { name: /虚构游泳/ })).toBeInTheDocument();
   expect(screen.queryByRole("row", { name: /虚构秋日演出/ })).toBeNull();
@@ -264,9 +306,7 @@ it("paginates expanded records with Enter only and resets scroll on page changes
     ),
   );
   render(overview());
-  await user.click(
-    await screen.findByRole("button", { name: "查看文化休闲消费明细" }),
-  );
+  await user.click(await screen.findByRole("button", { name: /^文化休闲，/ }));
   const scroll = screen.getByRole("region", { name: "滚动消费明细" });
   scroll.scrollTop = 400;
   const input = screen.getByLabelText("消费明细页码");
@@ -289,9 +329,7 @@ it("paginates expanded records with Enter only and resets scroll on page changes
 it("keeps scroll when amounts refresh without changing the expanded category", async () => {
   const user = userEvent.setup();
   const rendered = render(overview());
-  await user.click(
-    await screen.findByRole("button", { name: "查看文化休闲消费明细" }),
-  );
+  await user.click(await screen.findByRole("button", { name: /^文化休闲，/ }));
   const scroll = screen.getByRole("region", { name: "滚动消费明细" });
   scroll.scrollTop = 250;
   vi.mocked(api.spending).mockResolvedValue(
@@ -341,9 +379,10 @@ it("respects unsaved-draft month guards and saving disables controls", async () 
   expect(screen.getByLabelText("消费月份")).toHaveValue("2026-09");
   rendered.rerender(overview({ saving: true }));
   expect(screen.getByRole("button", { name: "下个月" })).toBeDisabled();
-  expect(
-    screen.getByRole("button", { name: "查看文化休闲消费明细" }),
-  ).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^文化休闲，/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
 });
 it("reports failures, retries and renders an empty month's calendar", async () => {
   const user = userEvent.setup();
@@ -391,9 +430,7 @@ it("opens existing editing controls from the default overview and refreshes tota
     });
   });
   render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "查看文化休闲消费明细" }),
-  );
+  await user.click(await screen.findByRole("button", { name: /^文化休闲，/ }));
   await user.click(screen.getByRole("row", { name: /虚构秋日演出/ }));
   const usage = await screen.findByLabelText("使用日期");
   fireEvent.change(usage, { target: { value: "2026-11-08" } });
@@ -429,7 +466,7 @@ it.each([false, true])(
     );
     render(<App />);
     await user.click(
-      await screen.findByRole("button", { name: "查看文化休闲消费明细" }),
+      await screen.findByRole("button", { name: /^文化休闲，/ }),
     );
     const scroll = screen.getByRole("region", { name: "滚动消费明细" });
     scroll.scrollTop = 250;
@@ -462,9 +499,10 @@ it.each([false, true])(
       expect.objectContaining({ confirm, description: "虚构更新标题" }),
       "fictional-token",
     );
-    expect(
-      screen.getByRole("button", { name: "查看文化休闲消费明细" }),
-    ).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /^文化休闲，/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     expect(screen.getByRole("region", { name: "滚动消费明细" })).toBe(scroll);
     expect(scroll.scrollTop).toBe(250);
     await user.click(await screen.findByRole("row", { name: /虚构更新标题/ }));
@@ -478,9 +516,7 @@ it("keeps the overview draft on save failure and closes after retry", async () =
     .mockRejectedValueOnce(new Error("虚构保存失败"))
     .mockResolvedValue(detailFor({ ...confirmed, revision: 2 }));
   render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "查看文化休闲消费明细" }),
-  );
+  await user.click(await screen.findByRole("button", { name: /^文化休闲，/ }));
   await user.click(screen.getByRole("row", { name: /虚构秋日演出/ }));
   const title = await screen.findByLabelText("消费标题");
   await user.clear(title);
@@ -505,9 +541,7 @@ it("closes the saved overview editor even if sidebar counts cannot refresh", asy
     detailFor({ ...confirmed, revision: 2 }),
   );
   render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "查看文化休闲消费明细" }),
-  );
+  await user.click(await screen.findByRole("button", { name: /^文化休闲，/ }));
   await user.click(screen.getByRole("row", { name: /虚构秋日演出/ }));
   await user.type(
     await screen.findByLabelText("给这笔记录留个备注"),

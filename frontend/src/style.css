@@ -217,10 +217,18 @@ textarea:focus {
 }
 .workspace-overview {
   background: #f4f7fc;
-  min-height: 100dvh;
+  height: 100dvh;
   color: #25354a;
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
 }
 .spending-overview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
   max-width: 1440px;
   margin: 0 auto;
   --blue: #2378ee;
@@ -234,6 +242,7 @@ textarea:focus {
   gap: 12px;
 }
 .spending-toolbar {
+  flex-shrink: 0;
   justify-content: space-between;
   flex-wrap: wrap;
   padding: 12px 0 16px;
@@ -273,18 +282,19 @@ textarea:focus {
 }
 .annual-months {
   display: grid;
+  flex: 1 0 60%;
+  min-width: 0;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 24px;
+  gap: 8px;
 }
 .annual-months button {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
+  gap: 5px;
   border: 1px solid #e6edf7;
   border-radius: 10px;
-  padding: 16px 12px;
+  padding: 8px;
   color: #435f83;
   background: #f5f8fe;
 }
@@ -293,7 +303,7 @@ textarea:focus {
   background: #eaf2ff;
 }
 .annual-months strong {
-  font-size: 17px;
+  font-size: 14px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -364,8 +374,10 @@ textarea:focus {
 }
 .spending-columns {
   display: grid;
+  flex: 1;
+  min-height: 0;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  align-items: start;
+  grid-template-rows: minmax(0, 1fr);
   gap: 20px;
   margin-top: 4px;
 }
@@ -376,33 +388,49 @@ textarea:focus {
   padding: 24px;
   min-width: 0;
 }
-.spending-section-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 18px;
+.calendar-card,
+.annual-months-card {
+  align-self: start;
+  container-type: inline-size;
 }
-.spending-section-heading h2 {
+.spending-detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 16px;
+}
+.spending-detail-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.spending-detail-heading h2 {
   font-size: 16px;
 }
-.spending-section-heading h3 {
-  font-size: 13px;
-  font-weight: 550;
+.spending-detail-heading strong {
+  font-variant-numeric: tabular-nums;
 }
-.spending-section-heading p {
-  font-size: 11px;
-  color: #8a97a9;
-  margin-top: 7px;
+.spending-detail-heading .spending-clear-selection {
+  margin-left: auto;
 }
-.calendar-legend {
-  font-size: 9px;
-  color: #90a2ba;
-  white-space: nowrap;
+.calendar-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.calendar-overview > .category-chart {
+  flex: 1 0 110px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
 }
 .spending-calendar {
+  --calendar-row-height: clamp(28px, 6dvh, 43.2px);
   width: calc(60% + 36px);
-  min-width: min(100%, 356px);
+  min-width: min(100%, 280px);
   max-width: 100%;
 }
 .calendar-weekdays,
@@ -415,12 +443,14 @@ textarea:focus {
   text-align: center;
   color: #8d99aa;
   font-size: 11px;
-  margin: 22px 0 14px;
+  margin-bottom: 14px;
+}
+.calendar-days {
+  grid-template-rows: repeat(6, var(--calendar-row-height));
 }
 .calendar-day {
   border: 2px solid transparent;
   min-width: 0;
-  height: 43.2px;
   border-radius: 8px;
   display: flex;
   flex-direction: column;
@@ -436,6 +466,10 @@ textarea:focus {
   font-weight: 500;
 }
 .calendar-day small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 9px;
   font-variant-numeric: tabular-nums;
 }
@@ -459,9 +493,6 @@ textarea:focus {
 .calendar-day:hover {
   border-color: #8ab7f0;
 }
-.day-records {
-  margin-top: 24px;
-}
 .category-chart {
   position: relative;
   padding-bottom: 22px;
@@ -470,18 +501,21 @@ textarea:focus {
 .category-ring {
   display: block;
   width: 190px;
-  height: 190px;
+  max-width: 100%;
+  height: auto;
   margin: 0 auto;
 }
 .category-segment {
   cursor: pointer;
+}
+.category-segment:focus {
+  outline: none;
 }
 .category-segment:hover,
 .category-segment:focus-visible {
   filter: brightness(1.1);
   stroke: #25354a;
   stroke-width: 1.5px;
-  outline: none;
 }
 .category-segment[aria-disabled="true"] {
   cursor: default;
@@ -510,49 +544,6 @@ textarea:focus {
   font-size: 10px;
   fill: #8494ab;
 }
-.spending-category {
-  border-top: 1px solid #edf1f7;
-  scroll-margin-top: 20px;
-}
-.spending-category-toggle {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  text-align: left;
-  color: #3d4f67;
-  padding: 16px 3px;
-}
-.spending-category-toggle:hover {
-  background: #f8faff;
-}
-.spending-category-toggle svg {
-  flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-}
-.category-name {
-  flex: 1;
-  font-size: 13px;
-}
-.category-name small {
-  margin-left: 9px;
-  font-size: 10px;
-  color: #8b99ac;
-}
-.category-amount {
-  text-align: right;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-}
-.category-amount small {
-  display: block;
-  margin-top: 5px;
-  color: #8b99ac;
-  font-size: 10px;
-}
 .subcategory-filters {
   display: flex;
   gap: 7px;
@@ -574,9 +565,6 @@ textarea:focus {
   color: #2166bc;
   background: #eaf3ff;
   border-color: #b4d2f8;
-}
-.category-expanded {
-  padding-bottom: 18px;
 }
 .spending-records {
   border: 1px solid #e4ebf5;
@@ -603,6 +591,18 @@ textarea:focus {
 }
 .spending-records .table-scroll {
   max-height: 410px;
+}
+.spending-detail .spending-records {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.spending-detail .spending-records :is(.spending-records-heading, .pagination) {
+  flex-shrink: 0;
+}
+.spending-detail .table-scroll {
+  max-height: none;
 }
 .spending-records table {
   min-width: 0;
@@ -659,12 +659,6 @@ textarea:focus {
 .spending-records .pagination {
   padding: 10px;
 }
-.spending-footnote {
-  font-size: 10px;
-  line-height: 1.9;
-  color: #8b99ac;
-  padding: 20px 4px;
-}
 .spending-empty {
   padding: 36px 16px;
   text-align: center;
@@ -708,12 +702,47 @@ textarea:focus {
   width: 100%;
   height: 100%;
 }
-@media (max-width: 1200px) {
+@container (max-width: 460px) {
+  .spending-calendar {
+    min-width: min(100%, 250px);
+  }
+  .calendar-overview {
+    gap: 10px;
+  }
+  .calendar-overview > .category-chart {
+    flex-basis: 82px;
+    padding-bottom: 16px;
+  }
+  .calendar-overview .category-ring {
+    width: 150px;
+  }
+  .calendar-weekdays,
+  .calendar-days {
+    column-gap: 5px;
+  }
+}
+@media (max-width: 1040px) {
   .spending-columns {
     grid-template-columns: minmax(0, 1fr);
   }
-  .calendar-day {
-    height: 48px;
+  .spending-calendar {
+    --calendar-row-height: clamp(28px, 5dvh, 43.2px);
+  }
+  .has-spending-detail > :is(.calendar-card, .annual-months-card),
+  .spending-columns:not(.has-spending-detail) > .spending-detail {
+    display: none;
+  }
+}
+@media (max-height: 640px) {
+  .spending-calendar {
+    --calendar-row-height: clamp(23px, 4.5dvh, 32px);
+  }
+  .calendar-weekdays,
+  .calendar-days {
+    row-gap: 5px;
+  }
+  .calendar-overview .category-ring {
+    width: 124px;
   }
 }
 @media (max-width: 700px) {
@@ -733,22 +762,54 @@ textarea:focus {
     width: 100%;
     justify-content: space-between;
   }
-  .calendar-legend {
-    display: none;
-  }
   .spending-calendar {
+    --calendar-row-height: clamp(24px, 4.4dvh, 34px);
     width: 100%;
     max-width: 356px;
   }
+  .calendar-overview {
+    gap: 8px;
+  }
+  .calendar-overview .category-ring {
+    width: 100px;
+  }
+  .calendar-overview > .category-chart {
+    padding-bottom: 16px;
+  }
+  .calendar-weekdays,
+  .calendar-days {
+    gap: 4px;
+  }
+  .calendar-weekdays {
+    margin-bottom: 6px;
+  }
   .calendar-day {
-    height: 39px;
     border-radius: 7px;
+    gap: 1px;
+  }
+  .calendar-day > span {
+    font-size: 12px;
+  }
+  .calendar-day small {
+    font-size: 8px;
   }
   .spending-total-amount {
     font-size: 22px;
   }
   .spending-records table {
     min-width: 420px;
+  }
+}
+@media (max-width: 700px) and (max-height: 640px) {
+  .calendar-card,
+  .annual-months-card {
+    padding-block: 10px;
+  }
+  .calendar-overview .category-ring {
+    width: 84px;
+  }
+  .spending-calendar {
+    --calendar-row-height: clamp(23px, 4dvh, 28px);
   }
 }
 #bills-view {

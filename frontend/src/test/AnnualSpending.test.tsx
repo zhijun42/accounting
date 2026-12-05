@@ -68,7 +68,9 @@ it("shows the annual total, all twelve months and expandable categories sorted b
     "¥338.00",
   );
   const months = screen.getByRole("region", { name: "每月消费" });
-  expect(within(months).getAllByRole("button")).toHaveLength(12);
+  expect(
+    within(months).getAllByRole("button", { name: /查看月度消费$/ }),
+  ).toHaveLength(12);
   expect(
     within(months).getByRole("button", { name: /2026-01，消费¥10.00，1笔/ }),
   ).toBeInTheDocument();
@@ -78,11 +80,11 @@ it("shows the annual total, all twelve months and expandable categories sorted b
   expect(screen.queryByRole("region", { name: "每日消费" })).toBeNull();
   expect(screen.getByRole("note")).toHaveTextContent("当前不是完整年账单");
   expect(
-    screen.getByRole("group", { name: "本年各消费类别金额占比" }),
+    within(months).getByRole("group", {
+      name: "本年各消费类别金额占比",
+    }),
   ).toBeInTheDocument();
-  await user.click(
-    screen.getByRole("button", { name: "查看文化休闲消费明细" }),
-  );
+  await user.click(screen.getByRole("button", { name: /^文化休闲，/ }));
   expect(screen.getByLabelText("消费明细排序")).toHaveValue("amount");
   const rows = screen.getAllByRole("row");
   expect(rows[1]).toHaveTextContent("虚构秋日演出");
@@ -206,9 +208,7 @@ it("cancels a late year response and leaves the restored year usable", async () 
     finish(annualSpendingFor([], "2027", ["2027", "2026"]));
   });
   expect(screen.getByLabelText("本年总消费")).toHaveTextContent("¥328.00");
-  expect(
-    screen.getByRole("button", { name: "查看文化休闲消费明细" }),
-  ).toBeEnabled();
+  expect(screen.getByRole("button", { name: /^文化休闲，/ })).toBeEnabled();
 });
 
 it("uses the loaded default month's year instead of hard-coding 2026", async () => {

@@ -31,7 +31,6 @@ export function SpendingRecords({
   onSelect,
   disabled,
   selected,
-  defaultSort = "date",
   emptyMessage = "这一天没有已确认的消费。",
   scope = "category",
 }: {
@@ -39,14 +38,13 @@ export function SpendingRecords({
   onSelect: (id: string) => void;
   disabled: boolean;
   selected: string | null;
-  defaultSort?: "date" | "amount";
   emptyMessage?: string;
   scope?: "daily" | "category";
 }) {
   const {
     state: { page, sort },
     change,
-  } = useRecordNavigation(scope, defaultSort);
+  } = useRecordNavigation(scope);
   const [input, setInput] = useState(String(page));
   const setPage = (value: number) => change({ page: value });
   const scroller = useRef<HTMLDivElement>(null);
@@ -72,20 +70,22 @@ export function SpendingRecords({
     <div className="spending-records">
       <div className="spending-records-heading">
         <span>{count(records.length)} 笔消费</span>
-        <select
-          aria-label="消费明细排序"
-          value={sort}
-          disabled={disabled}
-          onChange={(event) => {
-            change({
-              sort: event.target.value === "amount" ? "amount" : "date",
-              page: 1,
-            });
-          }}
-        >
-          <option value="date">按使用日期</option>
-          <option value="amount">按金额从高到低</option>
-        </select>
+        {scope !== "daily" && (
+          <select
+            aria-label="消费明细排序"
+            value={sort}
+            disabled={disabled}
+            onChange={(event) => {
+              change({
+                sort: event.target.value === "amount" ? "amount" : "date",
+                page: 1,
+              });
+            }}
+          >
+            <option value="date">按使用日期</option>
+            <option value="amount">按金额从高到低</option>
+          </select>
+        )}
       </div>
       <div
         ref={scroller}
@@ -287,6 +287,7 @@ function CategoryRing({
               tabIndex={disabled ? -1 : 0}
               aria-disabled={disabled}
               aria-expanded={expanded === category.id}
+              aria-controls="overview-spending-detail"
               aria-label={`${category.name}，${percent(category.amount_cents, data.total_cents)}，${money(category.amount_cents)}，查看消费明细`}
               onPointerEnter={() => setActive(category.id)}
               onPointerLeave={() => setActive(null)}
@@ -301,13 +302,7 @@ function CategoryRing({
                   onSelect(category.id);
                 }
               }}
-            >
-              <title>
-                {category.name}{" "}
-                {percent(category.amount_cents, data.total_cents)}，
-                {money(category.amount_cents)}
-              </title>
-            </path>
+            />
           );
         })}
         <text x="100" y="97" textAnchor="middle" className="ring-count">
@@ -352,16 +347,6 @@ export function SpendingOverview({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
-  const categoryElements = useRef(new Map<string, HTMLDivElement>());
-  const [categoryToScroll, setCategoryToScroll] = useState<{
-    id: string;
-  } | null>(null);
-  useEffect(() => {
-    if (categoryToScroll)
-      categoryElements.current
-        .get(categoryToScroll.id)
-        ?.scrollIntoView?.({ block: "start" });
-  }, [categoryToScroll]);
   const sequence = useRef(0);
   const initialMonth = useRef<string | undefined>(undefined);
   const loaded = useRef<{
@@ -433,17 +418,22 @@ export function SpendingOverview({
     : [];
   const displayedMonth = month ?? monthly?.month ?? "";
   const period = year ? { year } : { month: displayedMonth };
-  const day =
-    navigation.day && displayedMonth
-      ? `${displayedMonth}-${String(navigation.day).padStart(2, "0")}`
-      : null;
-  const setDay = (value: string | null) =>
-    change({
-      month: displayedMonth,
-      day: value ? Number(value.slice(-2)) : null,
-    });
-  const setChild = (value: string | null) =>
-    change({ ...period, child: value });
+  const selectedDay = monthly?.days.find(
+    (entry) => Number(entry.date.slice(-2)) === navigation.day,
+  );
+  const selectedCategory = selectedDay
+    ? undefined
+    : current?.categories.find((category) => category.id === expanded);
+  const selectedChild = selectedCategory?.children.find(
+    (item) => item.id === child,
+  );
+  const detailTitle = selectedDay
+    ? `${selectedDay.date} 的消费`
+    : (selectedCategory?.name ?? "消费明细");
+  const detailAmount =
+    selectedDay?.amount_cents ??
+    selectedChild?.amount_cents ??
+    selectedCategory?.amount_cents;
   useEffect(() => {
     onReady?.(!loading && (!!current || !!error));
   }, [loading, current, error, onReady]);
@@ -487,6 +477,19 @@ export function SpendingOverview({
     ? (new Date(displayedMonth + "-01T00:00:00Z").getUTCDay() + 6) % 7
     : 0;
   const busy = saving || loading || !!error;
+  const categoryChart = current && (
+    <CategoryRing
+      key={year ?? displayedMonth}
+      data={current}
+      annual={!!year}
+      disabled={busy}
+      expanded={selectedCategory?.id ?? null}
+      onSelect={(id) => {
+        if (id !== selectedCategory?.id)
+          change({ ...period, day: null, expanded: id, child: null });
+      }}
+    />
+  );
   return (
     <section
       className="spending-overview"
@@ -606,28 +609,30 @@ export function SpendingOverview({
               )}
             </div>
           )}
-          <div className="spending-columns">
+          <div
+            className={`spending-columns${selectedDay || selectedCategory ? " has-spending-detail" : ""}`}
+          >
             {annual ? (
               <section
                 className="spending-card annual-months-card"
                 aria-label="每月消费"
               >
-                <div className="spending-section-heading">
-                  <h2>每个月，钱花在哪里</h2>
-                </div>
-                <div className="annual-months">
-                  {annual.months.map((item) => (
-                    <button
-                      key={item.month}
-                      disabled={busy}
-                      aria-label={`${item.month}，消费${money(item.amount_cents)}，${item.bill_count}笔，查看月度消费`}
-                      onClick={() => changeMonth(item.month)}
-                    >
-                      <span>{Number(item.month.slice(5))}月</span>
-                      <strong>{money(item.amount_cents)}</strong>
-                      <small>{count(item.bill_count)} 笔消费</small>
-                    </button>
-                  ))}
+                <div className="calendar-overview">
+                  <div className="annual-months">
+                    {annual.months.map((item) => (
+                      <button
+                        key={item.month}
+                        disabled={busy}
+                        aria-label={`${item.month}，消费${money(item.amount_cents)}，${item.bill_count}笔，查看月度消费`}
+                        onClick={() => changeMonth(item.month)}
+                      >
+                        <span>{Number(item.month.slice(5))}月</span>
+                        <strong>{money(item.amount_cents)}</strong>
+                        <small>{count(item.bill_count)} 笔消费</small>
+                      </button>
+                    ))}
+                  </div>
+                  {categoryChart}
                 </div>
               </section>
             ) : (
@@ -636,189 +641,143 @@ export function SpendingOverview({
                   className="spending-card calendar-card"
                   aria-label="每日消费"
                 >
-                  <div className="spending-section-heading">
-                    <div>
-                      <h2>每天，钱花在哪里</h2>
-                    </div>
-                    <span className="calendar-legend">
-                      浅 → 深 · 金额由少到多
-                    </span>
-                  </div>
-                  <div className="spending-calendar">
-                    <div className="calendar-weekdays">
-                      {["一", "二", "三", "四", "五", "六", "日"].map(
-                        (label) => (
-                          <span key={label}>{label}</span>
-                        ),
-                      )}
-                    </div>
-                    <div className="calendar-days">
-                      {Array.from({ length: firstWeekday }, (_, i) => (
-                        <span key={`blank-${i}`} aria-hidden="true" />
-                      ))}
-                      {monthly.days.map((date) => (
-                        <button
-                          key={date.date}
-                          disabled={busy}
-                          aria-pressed={day === date.date}
-                          aria-label={`${date.date}，消费${money(date.amount_cents)}，${date.bill_count}笔`}
-                          className={`calendar-day heat-${date.amount_cents === 0 ? 0 : date.amount_cents >= highest * 0.65 ? 3 : date.amount_cents >= highest * 0.3 ? 2 : 1}${day === date.date ? " selected" : ""}`}
-                          onClick={() =>
-                            setDay(day === date.date ? null : date.date)
-                          }
-                        >
-                          <span>{Number(date.date.slice(-2))}</span>
-                          <small>
-                            {date.amount_cents
-                              ? money(date.amount_cents).replace("¥", "")
-                              : "—"}
-                          </small>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  {day && (
-                    <div className="day-records">
-                      <div className="spending-section-heading">
-                        <h3>{day} 的消费</h3>
-                        <button
-                          className="quiet-button"
-                          onClick={() => setDay(null)}
-                        >
-                          收起
-                        </button>
-                      </div>
-                      <SpendingRecords
-                        key={day}
-                        scope="daily"
-                        records={current.records.filter(
-                          (r) => r.effective_usage_date === day,
+                  <div className="calendar-overview">
+                    <div className="spending-calendar">
+                      <div className="calendar-weekdays">
+                        {["一", "二", "三", "四", "五", "六", "日"].map(
+                          (label) => (
+                            <span key={label}>{label}</span>
+                          ),
                         )}
-                        disabled={busy}
-                        selected={selected}
-                        onSelect={onSelect}
-                      />
+                      </div>
+                      <div className="calendar-days">
+                        {Array.from({ length: firstWeekday }, (_, i) => (
+                          <span key={`blank-${i}`} aria-hidden="true" />
+                        ))}
+                        {monthly.days.map((date) => (
+                          <button
+                            key={date.date}
+                            disabled={busy}
+                            aria-pressed={selectedDay === date}
+                            aria-controls="overview-spending-detail"
+                            aria-label={`${date.date}，消费${money(date.amount_cents)}，${date.bill_count}笔`}
+                            className={`calendar-day heat-${date.amount_cents === 0 ? 0 : date.amount_cents >= highest * 0.65 ? 3 : date.amount_cents >= highest * 0.3 ? 2 : 1}${selectedDay === date ? " selected" : ""}`}
+                            onClick={() =>
+                              change({
+                                ...period,
+                                day:
+                                  selectedDay === date
+                                    ? null
+                                    : Number(date.date.slice(-2)),
+                                expanded: null,
+                                child: null,
+                              })
+                            }
+                          >
+                            <span>{Number(date.date.slice(-2))}</span>
+                            <small>
+                              {date.amount_cents
+                                ? money(date.amount_cents).replace("¥", "")
+                                : "—"}
+                            </small>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  )}
+                    {categoryChart}
+                  </div>
                 </section>
               )
             )}
             <section
-              className="spending-card categories-card"
-              aria-label="支出分类"
+              className="spending-card spending-detail"
+              id="overview-spending-detail"
+              aria-label="消费明细"
             >
-              <div className="spending-section-heading">
-                <div>
-                  <h2>消费，勾勒生活的形状</h2>
-                </div>
+              <div className="spending-detail-heading">
+                <h2 aria-live="polite">{detailTitle}</h2>
+                {detailAmount !== undefined && (
+                  <strong>{money(detailAmount)}</strong>
+                )}
+                {(selectedDay || selectedCategory) && (
+                  <button
+                    className="quiet-button spending-clear-selection"
+                    disabled={busy}
+                    onClick={() =>
+                      change({
+                        ...period,
+                        day: null,
+                        expanded: null,
+                        child: null,
+                      })
+                    }
+                  >
+                    清除选择
+                  </button>
+                )}
               </div>
-              <CategoryRing
-                key={year ?? displayedMonth}
-                data={current}
-                annual={!!year}
-                disabled={busy}
-                expanded={expanded}
-                onSelect={(id) => {
-                  if (change({ ...period, expanded: id, child: null }))
-                    setCategoryToScroll({ id });
-                }}
-              />
-              {!current.categories.length && (
+              {selectedCategory && (
+                <div
+                  className="subcategory-filters"
+                  aria-label="小类筛选"
+                  role="group"
+                >
+                  <button
+                    className={!selectedChild ? "active" : ""}
+                    aria-pressed={!selectedChild}
+                    disabled={busy}
+                    onClick={() => change({ ...period, child: null })}
+                  >
+                    全部
+                  </button>
+                  {selectedCategory.children.map((item) => (
+                    <button
+                      key={item.id}
+                      className={selectedChild?.id === item.id ? "active" : ""}
+                      aria-pressed={selectedChild?.id === item.id}
+                      disabled={busy}
+                      onClick={() => change({ ...period, child: item.id })}
+                    >
+                      {item.name}
+                      <small>{money(item.amount_cents)}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {selectedDay || selectedCategory ? (
+                <SpendingRecords
+                  key={
+                    selectedDay?.date ??
+                    `${selectedCategory?.id}:${selectedChild?.id}`
+                  }
+                  scope={selectedDay ? "daily" : "category"}
+                  emptyMessage={
+                    selectedDay
+                      ? "这一天没有已确认的消费。"
+                      : "该分类没有已确认的消费。"
+                  }
+                  records={current.records.filter((record) =>
+                    selectedDay
+                      ? record.effective_usage_date === selectedDay.date
+                      : record.root_category_id === selectedCategory?.id &&
+                        (!selectedChild ||
+                          record.category_id === selectedChild.id),
+                  )}
+                  disabled={busy}
+                  selected={selected}
+                  onSelect={onSelect}
+                />
+              ) : (
                 <p className="spending-empty">
-                  {year ? "本年" : "本月"}暂没有已确认的有效消费。
+                  {!current.categories.length
+                    ? `${year ? "本年" : "本月"}暂没有已确认的有效消费。`
+                    : annual
+                      ? "点击环形图中的分类查看明细。"
+                      : "点击日历日期或环形图中的分类查看明细。"}
                 </p>
               )}
-              <div className="spending-categories">
-                {current.categories.map((category, index) => (
-                  <div
-                    className="spending-category"
-                    key={category.id}
-                    ref={(element) => {
-                      if (element)
-                        categoryElements.current.set(category.id, element);
-                      else categoryElements.current.delete(category.id);
-                    }}
-                  >
-                    <button
-                      className="spending-category-toggle"
-                      disabled={busy}
-                      aria-expanded={expanded === category.id}
-                      aria-label={`查看${category.name}消费明细`}
-                      onClick={() => {
-                        change({
-                          ...period,
-                          expanded:
-                            expanded === category.id ? null : category.id,
-                          child: null,
-                        });
-                      }}
-                    >
-                      <svg width="10" height="10" aria-hidden="true">
-                        <circle
-                          cx="5"
-                          cy="5"
-                          r="5"
-                          fill={colors[index % colors.length]}
-                        />
-                      </svg>
-                      <span className="category-name">
-                        {category.name}
-                        <small>
-                          {percent(category.amount_cents, current.total_cents)}
-                        </small>
-                      </span>
-                      <span className="category-amount">
-                        {money(category.amount_cents)}
-                        <small>{category.bill_count} 笔</small>
-                      </span>
-                      <span aria-hidden="true">
-                        {expanded === category.id ? "⌃" : "⌄"}
-                      </span>
-                    </button>
-                    {expanded === category.id && (
-                      <div className="category-expanded">
-                        <div className="subcategory-filters">
-                          <button
-                            className={!child ? "active" : ""}
-                            disabled={busy}
-                            onClick={() => setChild(null)}
-                          >
-                            全部
-                          </button>
-                          {category.children.map((item) => (
-                            <button
-                              key={item.id}
-                              className={child === item.id ? "active" : ""}
-                              disabled={busy}
-                              onClick={() => setChild(item.id)}
-                            >
-                              {item.name}
-                              <small>{money(item.amount_cents)}</small>
-                            </button>
-                          ))}
-                        </div>
-                        <SpendingRecords
-                          key={`${category.id}:${child}`}
-                          defaultSort="amount"
-                          records={current.records.filter(
-                            (r) =>
-                              r.root_category_id === category.id &&
-                              (!child || r.category_id === child),
-                          )}
-                          disabled={busy}
-                          selected={selected}
-                          onSelect={onSelect}
-                        />
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
             </section>
           </div>
-          <p className="spending-footnote">
-            统计只包含已确认、已支付且纳入统计的人民币个人净消费。作废订单、收入、资金流转及全额退回的消费不计入。跨月退款按原消费的使用日期归属，不按退款到账日期再记一笔负消费。
-          </p>
         </>
       )}
     </section>

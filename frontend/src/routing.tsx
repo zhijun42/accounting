@@ -26,7 +26,7 @@ export type RouteState = OverviewNavigation & {
   filters: Filters;
   useMonthlyStatusDefault: boolean;
   records: RecordNavigation;
-  dailyRecords: RecordNavigation;
+  dailyPage: number;
   found: boolean;
 };
 export type RouteOptions = {
@@ -119,17 +119,14 @@ export function parseRoute(pathname: string, search: string): RouteState {
     month,
     year,
     day,
-    expanded: identifier(query.get("category")),
-    child: identifier(query.get("subcategory")),
+    expanded: day ? null : identifier(query.get("category")),
+    child: day ? null : identifier(query.get("subcategory")),
     billId: identifier(query.get("bill")),
     records: {
       page: positive(query.get("page")),
       sort: choice(query.get("sort"), ["amount", "date"], "amount"),
     },
-    dailyRecords: {
-      page: positive(query.get("dayPage")),
-      sort: choice(query.get("daySort"), ["date", "amount"], "date"),
-    },
+    dailyPage: positive(query.get("dayPage")),
     useMonthlyStatusDefault:
       view === "bills" && period !== "all" && !requestedStatus.success,
     filters: {
@@ -187,16 +184,13 @@ export function routeURL(route: RouteState): string {
       put("month", route.month);
       put("day", route.day);
     }
-    put("category", route.expanded);
-    put("subcategory", route.expanded ? route.child : null);
-    if (route.expanded) {
+    if (!route.day && route.expanded) {
+      put("category", route.expanded);
+      put("subcategory", route.child);
       put("sort", route.records.sort, "amount");
       put("page", route.records.page, 1);
     }
-    if (route.day && !route.year) {
-      put("daySort", route.dailyRecords.sort, "date");
-      put("dayPage", route.dailyRecords.page, 1);
-    }
+    if (route.day && !route.year) put("dayPage", route.dailyPage, 1);
   } else if (route.view === "bills") {
     path = "/bills";
     if (!route.useMonthlyStatusDefault)
@@ -251,15 +245,15 @@ export function useOverviewNavigation() {
             "year" in patch
               ? { page: 1, sort: "amount" }
               : context.route.records,
-          dailyRecords:
+          dailyPage:
             "day" in patch || "month" in patch || "year" in patch
-              ? { page: 1, sort: "date" }
-              : context.route.dailyRecords,
+              ? 1
+              : context.route.dailyPage,
         },
         {
           replace,
           preserveScroll: true,
-          resetScroll: ["day" in patch ? "overview-day" : "category-records"],
+          resetScroll: ["overview-day", "category-records"],
         },
       );
     setLocal((previous) => ({ ...previous, ...patch }));
@@ -268,27 +262,29 @@ export function useOverviewNavigation() {
   return { state, change };
 }
 
-export function useRecordNavigation(
-  scope: "daily" | "category",
-  defaultSort: "date" | "amount",
-) {
+export function useRecordNavigation(scope: "daily" | "category") {
   const context = useContext(RouteContext);
   const [local, setLocal] = useState<RecordNavigation>({
     page: 1,
-    sort: defaultSort,
+    sort: "amount",
   });
-  const key = scope === "daily" ? "dailyRecords" : "records";
-  const state = context?.route[key] ?? local;
+  const daily = scope === "daily";
+  const state: RecordNavigation = daily
+    ? { page: context?.route.dailyPage ?? local.page, sort: "amount" }
+    : (context?.route.records ?? local);
   function change(patch: Partial<RecordNavigation>, replace = false) {
+    const next = { ...state, ...patch };
     if (context)
       return context.go(
-        { ...context.route, [key]: { ...state, ...patch }, billId: null },
+        {
+          ...context.route,
+          ...(daily ? { dailyPage: next.page } : { records: next }),
+          billId: null,
+        },
         {
           replace,
           preserveScroll: true,
-          resetScroll: [
-            scope === "daily" ? "overview-day" : "category-records",
-          ],
+          resetScroll: [daily ? "overview-day" : "category-records"],
         },
       );
     setLocal((previous) => ({ ...previous, ...patch }));
