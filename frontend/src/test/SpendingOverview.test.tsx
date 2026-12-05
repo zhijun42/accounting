@@ -509,7 +509,10 @@ it("closes the saved overview editor even if sidebar counts cannot refresh", asy
     await screen.findByRole("button", { name: "查看文化休闲消费明细" }),
   );
   await user.click(screen.getByRole("row", { name: /虚构秋日演出/ }));
-  await screen.findByLabelText("消费标题");
+  await user.type(
+    await screen.findByLabelText("给这笔记录留个备注"),
+    "补充备注",
+  );
   vi.mocked(api.list).mockRejectedValueOnce(new Error("虚构计数失败"));
   await user.click(screen.getByRole("button", { name: "保存修改" }));
   expect(await screen.findByRole("status")).toHaveTextContent(

@@ -10,12 +10,7 @@ import {
   payments,
   reviewLabel,
 } from "../format";
-import {
-  directionSchema,
-  inclusionSchema,
-  kindSchema,
-  paymentSchema,
-} from "../models";
+import { inclusionSchema, paymentSchema } from "../models";
 import type { BillUpdate, Category, Detail } from "../models";
 import { History, Options, SourcePill, Sources } from "./shared";
 
@@ -36,6 +31,35 @@ type Draft = Omit<
   notes: string;
   exclusion: string;
 };
+type TransactionType = Pick<Draft, "kind" | "direction">;
+const transactionTypes: (TransactionType & { label: string })[] = [
+  { kind: "expense", direction: "outflow", label: "消费" },
+  { kind: "income", direction: "inflow", label: "收入（保存后隐藏）" },
+  { kind: "refund", direction: "inflow", label: "退款" },
+  { kind: "reimbursement", direction: "inflow", label: "垫付归还" },
+  {
+    kind: "internal_transfer",
+    direction: "inflow",
+    label: "内部转入（保存后隐藏）",
+  },
+  {
+    kind: "internal_transfer",
+    direction: "outflow",
+    label: "内部转出（保存后隐藏）",
+  },
+  {
+    kind: "internal_transfer",
+    direction: "none",
+    label: "内部转账（不计收支，保存后隐藏）",
+  },
+  { kind: "debt_repayment", direction: "outflow", label: "还款" },
+  { kind: "investment", direction: "outflow", label: "投资买入" },
+  { kind: "investment", direction: "inflow", label: "投资赎回" },
+  { kind: "investment", direction: "none", label: "投资理财（不计收支）" },
+];
+const transactionKey = ({ kind, direction }: TransactionType) =>
+  `${kind}:${direction}`;
+
 type Props = {
   detail: Detail;
   categories: Category[];
@@ -44,7 +68,7 @@ type Props = {
   dirty: boolean;
   assigned: string | null;
   confirmLabel?: string;
-  onDirty: () => void;
+  onDirty: (dirty: boolean) => void;
   onSave: (payload: BillUpdate) => Promise<void>;
   onReload: () => void;
   onClose: () => void;
@@ -95,18 +119,39 @@ export function ReviewPanel({
   }, [assigned, categories]);
   const change = <K extends keyof Draft>(key: K, value: Draft[K]) => {
     setDraft((old) => ({ ...old, [key]: value }));
-    onDirty();
+    onDirty(true);
   };
   const expense = draft.kind === "expense";
+  const sourceDirection = detail.sources[0]?.direction;
+  const pendingDirection =
+    sourceDirection && sourceDirection !== "unknown"
+      ? sourceDirection
+      : bill.direction;
+  const typeOptions = [
+    {
+      kind: "pending" as const,
+      direction: pendingDirection,
+      label: `性质待定（${directions[pendingDirection]}）`,
+    },
+    ...transactionTypes,
+  ];
+  // Older drafts can contain a pair the new selector no longer offers for new edits.
+  if (
+    !typeOptions.some(
+      (option) => transactionKey(option) === transactionKey(bill),
+    )
+  )
+    typeOptions.push({
+      kind: bill.kind,
+      direction: bill.direction,
+      label: `${kinds[bill.kind]}（账单现有方向：${directions[bill.direction]}）`,
+    });
   async function save(confirm: boolean) {
     if (saving) return;
     setError("");
     try {
-      const description = draft.description.trim();
-      if (!description) throw new Error("请填写消费标题");
-      await onSave({
-        revision: bill.revision,
-        description,
+      const fields = {
+        description: draft.description.trim() || null,
         kind: draft.kind,
         direction: draft.direction,
         payment_status: draft.payment_status,
@@ -116,9 +161,22 @@ export function ReviewPanel({
         inclusion_status: draft.inclusion_status,
         exclusion_reason:
           draft.inclusion_status === "excluded"
-            ? draft.exclusion || null
+            ? draft.exclusion.trim() || null
             : null,
-        notes: draft.notes || null,
+        notes: draft.notes.trim() || null,
+      };
+      const hasChanges = (Object.keys(fields) as (keyof typeof fields)[]).some(
+        (key) => fields[key] !== bill[key],
+      );
+      if (!confirm && !hasChanges) {
+        onDirty(false);
+        return;
+      }
+      if (!fields.description) throw new Error("请填写消费标题");
+      await onSave({
+        ...fields,
+        revision: bill.revision,
+        description: fields.description,
         confirm,
       });
     } catch (error) {
@@ -150,11 +208,13 @@ export function ReviewPanel({
             disabled={saving}
             onClick={onReload}
             aria-label="重新加载这笔记录"
+            title="重新加载这笔记录"
           >
             ↻
           </button>
           <button
             type="button"
+            className="detail-close"
             disabled={saving}
             onClick={onClose}
             aria-label="关闭核对面板"
@@ -214,42 +274,29 @@ export function ReviewPanel({
             <p className="field-help">
               修改展示标题，原始流水保留；保存后可查看修改历史。
             </p>
-            <div className="field-row">
-              <div>
-                <label htmlFor="edit-kind">资金性质</label>
-                <select
-                  id="edit-kind"
-                  value={draft.kind}
-                  onChange={(event) => {
-                    const kind = kindSchema.parse(event.target.value);
-                    change("kind", kind);
-                  }}
+            <label htmlFor="edit-transaction-type">交易类型</label>
+            <select
+              id="edit-transaction-type"
+              value={transactionKey(draft)}
+              onChange={(event) => {
+                const option = typeOptions.find(
+                  (item) => transactionKey(item) === event.target.value,
+                );
+                if (!option) return;
+                const { kind, direction } = option;
+                setDraft((previous) => ({ ...previous, kind, direction }));
+                onDirty(true);
+              }}
+            >
+              {typeOptions.map((option) => (
+                <option
+                  key={transactionKey(option)}
+                  value={transactionKey(option)}
                 >
-                  <Options
-                    labels={{
-                      ...kinds,
-                      income: "收入（保存后隐藏）",
-                      internal_transfer: "内部转账（保存后隐藏）",
-                    }}
-                  />
-                </select>
-              </div>
-              <div>
-                <label htmlFor="edit-direction">资金方向</label>
-                <select
-                  id="edit-direction"
-                  value={draft.direction}
-                  onChange={(event) =>
-                    change(
-                      "direction",
-                      directionSchema.parse(event.target.value),
-                    )
-                  }
-                >
-                  <Options labels={directions} />
-                </select>
-              </div>
-            </div>
+                  {option.label}
+                </option>
+              ))}
+            </select>
             <label htmlFor="edit-payment">支付状态</label>
             <select
               id="edit-payment"
@@ -285,7 +332,7 @@ export function ReviewPanel({
                     root: event.target.value,
                     child: "",
                   }));
-                  onDirty();
+                  onDirty(true);
                 }}
               >
                 <option value="">选择大类</option>

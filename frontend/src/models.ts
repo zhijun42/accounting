@@ -82,6 +82,7 @@ export const sourceSchema = z.object({
   provider: providerSchema,
   source_filename: z.string(),
   transaction_id: text,
+  direction: directionSchema.or(z.literal("unknown")).optional(),
   payload: z.record(z.string(), z.unknown()),
   locator: z.record(z.string(), z.unknown()),
 });

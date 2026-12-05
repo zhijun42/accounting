@@ -26,9 +26,13 @@ it("shows unresolved AI questions without presenting them as confirmation", () =
   expect(
     screen.getByRole("region", { name: "需要本人核对" }),
   ).toHaveTextContent("虚构分类待核对");
-  expect(screen.getByLabelText("资金性质")).toHaveValue("pending");
+  expect(screen.getByLabelText("交易类型")).toHaveValue("pending:outflow");
+  expect(
+    screen.getByRole("option", { name: "性质待定（支出）", selected: true }),
+  ).toBeInTheDocument();
+  expect(screen.queryByLabelText("资金方向")).toBeNull();
 });
-it("saves an edited title without confirming or changing classification", async () => {
+it("saves an edited title on Enter without confirming or changing classification", async () => {
   const user = userEvent.setup();
   const input = props();
   render(<ReviewPanel {...input} />);
@@ -36,14 +40,28 @@ it("saves an edited title without confirming or changing classification", async 
   expect(title).toHaveValue(bill.description);
   expect(title).toHaveAttribute("maxlength", "500");
   await user.clear(title);
-  await user.type(title, "  虚构脱口秀  ");
-  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  await user.type(title, "  虚构脱口秀  {Enter}");
   expect(input.onDirty).toHaveBeenCalled();
   expect(input.onSave).toHaveBeenCalledWith(
     expect.objectContaining({
       description: "虚构脱口秀",
       kind: bill.kind,
       category_id: null,
+      confirm: false,
+    }),
+  );
+});
+it("saves other edits on Enter when the title is unchanged", async () => {
+  const user = userEvent.setup();
+  const input = props();
+  render(<ReviewPanel {...input} />);
+  await user.type(screen.getByLabelText("给这笔记录留个备注"), "补充备注");
+  await user.click(screen.getByLabelText("消费标题"));
+  await user.keyboard("{Enter}");
+  expect(input.onSave).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      description: bill.description,
+      notes: "补充备注",
       confirm: false,
     }),
   );
@@ -62,7 +80,10 @@ it("saves user date, child category and integer share without confirming a draft
   const user = userEvent.setup();
   const input = props();
   render(<ReviewPanel {...input} />);
-  await user.selectOptions(screen.getByLabelText("资金性质"), "expense");
+  await user.selectOptions(
+    screen.getByLabelText("交易类型"),
+    "expense:outflow",
+  );
   expect(screen.getByLabelText("本人承担（元）")).toHaveValue("");
   await user.selectOptions(screen.getByLabelText("消费大类"), "sport");
   await user.selectOptions(screen.getByLabelText("消费小类"), "climbing");
@@ -86,7 +107,10 @@ it("adding a category preserves unsaved notes and date", async () => {
   const user = userEvent.setup();
   const input = props();
   const { rerender } = render(<ReviewPanel {...input} />);
-  await user.selectOptions(screen.getByLabelText("资金性质"), "expense");
+  await user.selectOptions(
+    screen.getByLabelText("交易类型"),
+    "expense:outflow",
+  );
   await user.type(
     screen.getByLabelText("给这笔记录留个备注"),
     "还没保存的备注",
@@ -130,8 +154,7 @@ it("clears consumption-only fields when confirming a refund", async () => {
       })}
     />,
   );
-  await user.selectOptions(screen.getByLabelText("资金性质"), "refund");
-  await user.selectOptions(screen.getByLabelText("资金方向"), "inflow");
+  await user.selectOptions(screen.getByLabelText("交易类型"), "refund:inflow");
   await user.click(screen.getByRole("button", { name: "确认并下一笔 →" }));
   expect(input.onSave).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -172,7 +195,7 @@ it("allows confirming with a blank share and explains the full amount default", 
     }),
   );
 });
-it("does not infer direction or personal share from a kind selection", async () => {
+it("selects outflow with expense and keeps the personal amount blank", async () => {
   const user = userEvent.setup();
   const input = props();
   render(
@@ -181,19 +204,96 @@ it("does not infer direction or personal share from a kind selection", async () 
       detail={detailFor({ ...bill, direction: "inflow" })}
     />,
   );
-  await user.selectOptions(screen.getByLabelText("资金性质"), "expense");
-  expect(screen.getByLabelText("资金方向")).toHaveValue("inflow");
+  await user.selectOptions(
+    screen.getByLabelText("交易类型"),
+    "expense:outflow",
+  );
   expect(screen.getByLabelText("本人承担（元）")).toHaveValue("");
   await user.click(screen.getByRole("button", { name: "保存修改" }));
   expect(input.onSave).toHaveBeenCalledWith(
-    expect.objectContaining({ direction: "inflow", personal_base_cents: null }),
+    expect.objectContaining({
+      direction: "outflow",
+      personal_base_cents: null,
+    }),
+  );
+});
+it.each([
+  ["内部转入（保存后隐藏）", "internal_transfer", "inflow"],
+  ["内部转出（保存后隐藏）", "internal_transfer", "outflow"],
+  ["内部转账（不计收支，保存后隐藏）", "internal_transfer", "none"],
+  ["投资买入", "investment", "outflow"],
+  ["投资赎回", "investment", "inflow"],
+  ["投资理财（不计收支）", "investment", "none"],
+])("saves both fields for %s", async (label, kind, direction) => {
+  const user = userEvent.setup();
+  const input = props();
+  render(<ReviewPanel {...input} />);
+  await user.selectOptions(
+    screen.getByLabelText("交易类型"),
+    screen.getByRole("option", { name: label }),
+  );
+  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  expect(input.onSave).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ kind, direction, confirm: false }),
+  );
+});
+it("retains the source direction when moving a classified bill back to pending", async () => {
+  const user = userEvent.setup();
+  const input = props();
+  const detail = detailFor({ ...bill, kind: "refund", direction: "inflow" });
+  detail.sources = [
+    {
+      id: "source",
+      provider: "alipay",
+      source_filename: "fictional.csv",
+      transaction_id: null,
+      direction: "none",
+      payload: {},
+      locator: {},
+    },
+  ];
+  render(<ReviewPanel {...input} detail={detail} />);
+  await user.selectOptions(
+    screen.getByLabelText("交易类型"),
+    screen.getByRole("option", { name: "性质待定（不计收支）" }),
+  );
+  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  expect(input.onSave).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ kind: "pending", direction: "none" }),
+  );
+});
+it("preserves an existing nonstandard pair until the user selects a new type", async () => {
+  const user = userEvent.setup();
+  const input = props();
+  render(
+    <ReviewPanel
+      {...input}
+      detail={detailFor({
+        ...bill,
+        kind: "expense",
+        direction: "none",
+        category_id: "culture",
+      })}
+    />,
+  );
+  expect(screen.getByLabelText("交易类型")).toHaveValue("expense:none");
+  const title = screen.getByLabelText("消费标题");
+  await user.click(title);
+  await user.keyboard("{Enter}");
+  expect(input.onSave).not.toHaveBeenCalled();
+  await user.type(title, "补充标题{Enter}");
+  expect(input.onSave).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ kind: "expense", direction: "none" }),
   );
 });
 it("blocks malformed money and disables all edits during a save", async () => {
   const user = userEvent.setup();
   const input = props();
   const { rerender } = render(<ReviewPanel {...input} />);
-  await user.selectOptions(screen.getByLabelText("资金性质"), "expense");
+  await user.selectOptions(
+    screen.getByLabelText("交易类型"),
+    "expense:outflow",
+  );
   await user.clear(screen.getByLabelText("本人承担（元）"));
   await user.type(screen.getByLabelText("本人承担（元）"), "1.001");
   await user.click(screen.getByRole("button", { name: "保存修改" }));

@@ -32,7 +32,7 @@ beforeEach(() => {
 });
 it("prioritizes bill records without dashboard cards while keeping review controls", async () => {
   render(<App />);
-  await screen.findByLabelText("资金性质");
+  await screen.findByLabelText("交易类型");
   expect(
     screen.getByRole("heading", { level: 1, name: "账单核对" }),
   ).toBeInTheDocument();
@@ -57,6 +57,35 @@ it("prioritizes bill records without dashboard cards while keeping review contro
     screen.getByRole("complementary", { name: "逐笔核对" }),
   ).toBeInTheDocument();
 });
+it("reloads only the selected bill and protects an unsaved draft", async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<App />);
+  const title = await screen.findByLabelText("消费标题");
+  await user.clear(title);
+  await user.type(title, "未保存的标题");
+  const refresh = screen.getByRole("button", { name: "重新加载这笔记录" });
+  vi.mocked(api.detail).mockClear();
+  vi.mocked(api.list).mockClear();
+  vi.mocked(api.categories).mockClear();
+  vi.mocked(api.session).mockClear();
+  await user.click(refresh);
+  expect(api.detail).not.toHaveBeenCalled();
+  expect(title).toHaveValue("未保存的标题");
+
+  confirm.mockReturnValue(true);
+  vi.mocked(api.detail).mockResolvedValueOnce(
+    detailFor({ ...bill, description: "最新的账单标题", revision: 2 }),
+  );
+  await user.click(refresh);
+  expect(await screen.findByLabelText("消费标题")).toHaveValue(
+    "最新的账单标题",
+  );
+  expect(api.detail).toHaveBeenCalledExactlyOnceWith(bill.id);
+  expect(api.list).not.toHaveBeenCalled();
+  expect(api.categories).not.toHaveBeenCalled();
+  expect(api.session).not.toHaveBeenCalled();
+});
 it("omits income from list filters but permits identifying it in the editor", async () => {
   render(<App />);
   await screen.findByLabelText("消费标题");
@@ -64,12 +93,26 @@ it("omits income from list filters but permits identifying it in the editor", as
   expect(screen.getByLabelText("资金性质筛选")).not.toHaveTextContent(
     "内部转账",
   );
-  expect(screen.getByLabelText("资金性质")).toHaveTextContent(
+  expect(screen.getByLabelText("交易类型")).toHaveTextContent(
     "收入（保存后隐藏）",
   );
-  expect(screen.getByLabelText("资金性质")).toHaveTextContent(
-    "内部转账（保存后隐藏）",
+  expect(screen.getByLabelText("交易类型")).toHaveTextContent(
+    "内部转入（保存后隐藏）",
   );
+});
+it("skips the save request and clears the dirty marker when Enter has no changes", async () => {
+  const user = userEvent.setup();
+  const update = vi.spyOn(api, "update");
+  render(<App />);
+  const title = await screen.findByLabelText("消费标题");
+  await user.click(title);
+  await user.keyboard("{Enter}");
+  await user.type(title, " {Enter}");
+  expect(update).not.toHaveBeenCalled();
+  expect(api.list).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("未保存修改")).toBeNull();
+  expect(screen.queryByText("修改已保存，并记入本地审计历史。")).toBeNull();
+  expect(title).toHaveFocus();
 });
 it.each(["income", "internal_transfer"] as const)(
   "moves to a remaining bill after saving hidden %s without reporting a failed save",
@@ -88,8 +131,16 @@ it.each(["income", "internal_transfer"] as const)(
     });
     render(<App />);
     await screen.findByLabelText("消费标题");
-    await user.selectOptions(screen.getByLabelText("资金性质"), kind);
+    await user.selectOptions(
+      screen.getByLabelText("交易类型"),
+      `${kind}:inflow`,
+    );
     await user.click(screen.getByRole("button", { name: "保存修改" }));
+    expect(api.update).toHaveBeenCalledWith(
+      bill.id,
+      expect.objectContaining({ kind, direction: "inflow" }),
+      "fictional-token",
+    );
     expect(
       await screen.findByRole("row", { name: /虚构剩余消费/ }),
     ).toBeInTheDocument();
@@ -110,7 +161,7 @@ it("keeps paging through bills in the records-first layout", async () => {
     total: 51,
   }));
   render(<App />);
-  await screen.findByLabelText("资金性质");
+  await screen.findByLabelText("交易类型");
   await user.click(screen.getByRole("button", { name: "下一页" }));
   expect(
     await screen.findByRole("row", { name: /虚构下一页/ }),
@@ -200,7 +251,7 @@ it("filters reviewed and unreviewed pending bills from one navigation entry", as
     detailFor(id === checked.id ? checked : unchecked),
   );
   render(<App />);
-  await screen.findByLabelText("资金性质");
+  await screen.findByLabelText("交易类型");
   const statusFilter = screen.getByLabelText("核对状态筛选");
   expect(
     within(statusFilter).getByRole("option", { name: "AI已检查待核对" }),
@@ -254,7 +305,7 @@ it("combines category and AI review filters and resets pagination", async () => 
     total: 101,
   }));
   render(<App />);
-  await screen.findByLabelText("资金性质");
+  await screen.findByLabelText("交易类型");
   await user.selectOptions(
     screen.getByLabelText("核对状态筛选"),
     "ai_reviewed_pending",
@@ -336,7 +387,10 @@ it.each([false, true])(
     render(<App />);
     await screen.findByLabelText("消费标题");
     if (confirm) {
-      await user.selectOptions(screen.getByLabelText("资金性质"), "expense");
+      await user.selectOptions(
+        screen.getByLabelText("交易类型"),
+        "expense:outflow",
+      );
       await user.selectOptions(screen.getByLabelText("消费大类"), "culture");
     } else {
       await user.type(screen.getByLabelText("消费标题"), "新标题");
@@ -583,7 +637,7 @@ it("requires discard approval before changing filters or leaving a dirty bill", 
 it("ignores an older list response when a newer filter finishes first", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByLabelText("资金性质");
+  await screen.findByLabelText("交易类型");
   let resolveOld: (value: BillList) => void = () => {
     throw new Error("deferred not initialized");
   };
@@ -624,8 +678,11 @@ it("confirms once and opens the next record without an unsaved warning", async (
     }),
   );
   render(<App />);
-  await screen.findByLabelText("资金性质");
-  await user.selectOptions(screen.getByLabelText("资金性质"), "expense");
+  await screen.findByLabelText("交易类型");
+  await user.selectOptions(
+    screen.getByLabelText("交易类型"),
+    "expense:outflow",
+  );
   await user.selectOptions(screen.getByLabelText("消费大类"), "culture");
   await user.click(screen.getByRole("button", { name: "确认并下一笔 →" }));
   await waitFor(() =>
@@ -643,5 +700,5 @@ it("retries initialization after a local service failure", async () => {
   render(<App />);
   expect(await screen.findByRole("alert")).toHaveTextContent("服务不可用");
   await user.click(screen.getByRole("button", { name: /刷新/ }));
-  expect(await screen.findByLabelText("资金性质")).toBeInTheDocument();
+  expect(await screen.findByLabelText("交易类型")).toBeInTheDocument();
 });

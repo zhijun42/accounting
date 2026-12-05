@@ -154,7 +154,9 @@ it("refreshes annual totals and closes the editor after a successful save", asyn
   });
   open("/overview?year=2026&category=culture");
   await user.click(await screen.findByRole("row", { name: /虚构秋日演出/ }));
-  await screen.findByLabelText("消费标题");
+  const share = await screen.findByLabelText("本人承担（元）");
+  await user.clear(share);
+  await user.type(share, "100");
   await user.click(screen.getByRole("button", { name: "保存修改" }));
   await waitFor(() =>
     expect(screen.getByLabelText("本年总消费")).toHaveTextContent("¥100.00"),

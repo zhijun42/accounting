@@ -109,9 +109,9 @@ export function App() {
         view === "history" ||
         (contentReady.key === contentKey && contentReady.ready)),
   );
-  const markDirty = useCallback(() => {
-    modified.current = true;
-    setDirty(true);
+  const markDirty = useCallback((value = true) => {
+    modified.current = value;
+    setDirty(value);
   }, []);
   const markClean = useCallback(() => {
     modified.current = false;
@@ -425,11 +425,7 @@ export function App() {
       }
     }
   }
-  function select(id: string, force = false) {
-    if (force) {
-      void loadDetail(id);
-      return;
-    }
+  function select(id: string) {
     go({ ...routeRef.current, billId: id });
   }
   function changeFilters(next: Filters) {
@@ -593,9 +589,7 @@ export function App() {
       onDirty={markDirty}
       onSave={save}
       confirmLabel={view === "bills" ? "确认并下一笔" : "保存并确认"}
-      onReload={() => {
-        if (discardAllowed()) void select(detail.bill.id, true);
-      }}
+      onReload={() => void loadDetail(detail.bill.id)}
       onClose={closeDetail}
       onAddCategory={(parent) => setDialog({ parent, assign: true })}
     />
@@ -754,7 +748,6 @@ export function App() {
                 <aside className="detail-panel" aria-label="逐笔核对">
                   <div className="detail-empty">
                     <div className="empty-symbol">▤</div>
-                    <h2>每一笔，都值得被理解</h2>
                     <p>
                       {loading ? (
                         "正在读取记录…"

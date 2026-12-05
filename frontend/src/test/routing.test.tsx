@@ -512,7 +512,10 @@ it("blocks browser back while saving, then closes via the original history entry
   );
   const router = open("/categories/culture");
   await user.click(await screen.findByRole("row", { name: /虚构消费0，/ }));
-  await screen.findByLabelText("消费标题");
+  await user.type(
+    await screen.findByLabelText("给这笔记录留个备注"),
+    "补充备注",
+  );
   const editedURL = router.state.location.search;
   await user.click(screen.getByRole("button", { name: "保存修改" }));
   await act(async () => {
@@ -606,7 +609,10 @@ it("ignores outside clicks while a bill save is pending", async () => {
   );
   const router = open("/categories/culture");
   await user.click(await screen.findByRole("row", { name: /虚构消费0，/ }));
-  await screen.findByLabelText("消费标题");
+  await user.type(
+    await screen.findByLabelText("给这笔记录留个备注"),
+    "补充备注",
+  );
   const before = router.state.location.search;
   await user.click(screen.getByRole("button", { name: "保存修改" }));
   const outside = screen.getByRole("button", { name: "关闭账单弹窗" });
