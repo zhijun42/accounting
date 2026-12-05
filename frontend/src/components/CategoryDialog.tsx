@@ -7,10 +7,16 @@ type Props = {
   parent: string;
   token: string;
   onClose: () => void;
-  onCreated: (id: string, categories: Category[]) => void;
+  onCreated: (id: string, categories: Category[]) => void | Promise<void>;
   onBusy: (busy: boolean) => void;
   category?: Category;
   onDirty?: ((dirty: boolean) => void) | undefined;
+  management?: {
+    onAddChild?: () => void;
+    onEditChild?: (category: Category) => void;
+    onDeleteChild?: (category: Category) => void;
+    onDelete?: () => void;
+  };
 };
 
 export function CategoryDialog({
@@ -22,6 +28,7 @@ export function CategoryDialog({
   onBusy,
   category,
   onDirty,
+  management,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(category?.name ?? "");
@@ -33,12 +40,12 @@ export function CategoryDialog({
     dialog.current?.showModal();
   }, []);
   useEffect(() => () => onDirty?.(false), [onDirty]);
-  function cancel() {
+  function leave(action: () => void) {
     if (
       !busy &&
       (!changed.current || window.confirm("分类还有未保存的修改。放弃修改吗？"))
     )
-      onClose();
+      action();
   }
   return (
     <dialog
@@ -46,7 +53,7 @@ export function CategoryDialog({
       aria-labelledby="category-title"
       onCancel={(event) => {
         event.preventDefault();
-        cancel();
+        leave(onClose);
       }}
     >
       <form
@@ -75,39 +82,50 @@ export function CategoryDialog({
         }}
       >
         <div className="dialog-heading">
-          <div className="eyebrow">MAKE IT YOURS</div>
           <h2 id="category-title">
-            {category ? "编辑生活分类" : "添加一个生活分类"}
+            {management && category
+              ? `编辑分类 · ${category.name}`
+              : category
+                ? "编辑生活分类"
+                : management
+                  ? "添加小类"
+                  : "添加一个生活分类"}
           </h2>
           <p>
-            {category
-              ? "修改名称不会丢失账单；小类可调整所属大类。"
-              : "可以是新的大类，也可以更具体一点。"}
+            {management
+              ? "分类的修改会应用到所有使用该分类的账单，涵盖所有月份和年份。"
+              : category
+                ? "修改名称不会丢失账单；小类可调整所属大类。"
+                : "可以是新的大类，也可以更具体一点。"}
           </p>
         </div>
         <fieldset disabled={busy}>
-          <label htmlFor="category-parent">所属大类</label>
-          <select
-            id="category-parent"
-            value={root}
-            disabled={category?.parent_id === null}
-            onChange={(event) => {
-              setRoot(event.target.value);
-              changed.current = true;
-              onDirty?.(true);
-            }}
-          >
-            {!category?.parent_id && (
-              <option value="">新的大类（无上级）</option>
-            )}
-            {categories
-              .filter((item) => !item.parent_id)
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-          </select>
+          {category?.parent_id !== null && (
+            <>
+              <label htmlFor="category-parent">所属大类</label>
+              <select
+                id="category-parent"
+                value={root}
+                disabled={!!management && !category}
+                onChange={(event) => {
+                  setRoot(event.target.value);
+                  changed.current = true;
+                  onDirty?.(true);
+                }}
+              >
+                {!category?.parent_id && (
+                  <option value="">新的大类（无上级）</option>
+                )}
+                {categories
+                  .filter((item) => !item.parent_id)
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+              </select>
+            </>
+          )}
           <label htmlFor="category-name">分类名称</label>
           <input
             id="category-name"
@@ -126,13 +144,67 @@ export function CategoryDialog({
           <p className="field-help">
             不设置“其他”；不确定的消费可以先留待核对。
           </p>
+          {management?.onAddChild && category && (
+            <section className="category-edit-children" aria-label="小类">
+              <h3>小类</h3>
+              {categories
+                .filter((item) => item.parent_id === category.id)
+                .map((item) => (
+                  <div key={item.id} className="category-edit-child">
+                    <span>{item.name}</span>
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      aria-label={`编辑小类${item.name}`}
+                      onClick={() =>
+                        leave(() => management.onEditChild?.(item))
+                      }
+                    >
+                      编辑
+                    </button>
+                    {management.onDeleteChild && (
+                      <button
+                        type="button"
+                        className="quiet-button category-delete"
+                        aria-label={`删除小类${item.name}`}
+                        onClick={() =>
+                          leave(() => management.onDeleteChild?.(item))
+                        }
+                      >
+                        删除
+                      </button>
+                    )}
+                  </div>
+                ))}
+              <button
+                type="button"
+                className="quiet-button"
+                onClick={() => leave(() => management.onAddChild?.())}
+              >
+                ＋ 添加小类
+              </button>
+            </section>
+          )}
           {error && (
             <p className="form-error" role="alert">
               {error}
             </p>
           )}
           <div className="dialog-actions">
-            <button type="button" className="secondary-button" onClick={cancel}>
+            {management?.onDelete && (
+              <button
+                type="button"
+                className="quiet-button category-delete"
+                onClick={() => leave(() => management.onDelete?.())}
+              >
+                删除分类
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => leave(onClose)}
+            >
               取消
             </button>
             <button type="submit" className="primary-button">

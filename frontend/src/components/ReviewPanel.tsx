@@ -73,6 +73,7 @@ type Props = {
   onReload: () => void;
   onClose: () => void;
   onAddCategory: (parent: string) => void;
+  onManageCategories?: () => void;
 };
 
 export function ReviewPanel({
@@ -88,6 +89,7 @@ export function ReviewPanel({
   onReload,
   onClose,
   onAddCategory,
+  onManageCategories,
 }: Props) {
   const { bill } = detail;
   const [draft, setDraft] = useState<Draft>(() => ({
@@ -106,17 +108,33 @@ export function ReviewPanel({
     exclusion: bill.exclusion_reason ?? "",
   }));
   const [error, setError] = useState("");
+  const [categoryNeedsSelection, setCategoryNeedsSelection] = useState(false);
+  const lastAssigned = useRef<string | null>(null);
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     panel.current?.scrollTo?.(0, 0);
   }, []);
   useEffect(() => {
-    if (assigned)
+    if (assigned && assigned !== lastAssigned.current) {
       setDraft((old) => ({
         ...old,
         ...categorySelection(assigned, categories),
       }));
+      setCategoryNeedsSelection(false);
+    }
+    lastAssigned.current = assigned;
   }, [assigned, categories]);
+  useEffect(() => {
+    const selected = draft.child || draft.root;
+    if (!selected) return;
+    const next = categorySelection(selected, categories);
+    if (draft.root === next.root && draft.child === next.child) return;
+    setDraft((old) => ({ ...old, ...next }));
+    if (!next.root) {
+      setCategoryNeedsSelection(true);
+      onDirty(true);
+    }
+  }, [categories, draft.child, draft.root, onDirty]);
   const change = <K extends keyof Draft>(key: K, value: Draft[K]) => {
     setDraft((old) => ({ ...old, [key]: value }));
     onDirty(true);
@@ -150,6 +168,8 @@ export function ReviewPanel({
     if (saving) return;
     setError("");
     try {
+      if (expense && categoryNeedsSelection)
+        throw new Error("原分类已删除，请重新选择消费分类。");
       const fields = {
         description: draft.description.trim() || null,
         kind: draft.kind,
@@ -312,13 +332,25 @@ export function ReviewPanel({
             </select>
             <div className="field-label">
               <label htmlFor="edit-root">生活分类</label>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => onAddCategory(draft.root)}
-              >
-                ＋ 新分类
-              </button>
+              <div className="review-category-actions">
+                {onManageCategories && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    aria-haspopup="dialog"
+                    onClick={onManageCategories}
+                  >
+                    管理分类
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => onAddCategory(draft.root)}
+                >
+                  ＋ 新分类
+                </button>
+              </div>
             </div>
             <div className="field-row">
               <select
@@ -332,6 +364,7 @@ export function ReviewPanel({
                     root: event.target.value,
                     child: "",
                   }));
+                  if (event.target.value) setCategoryNeedsSelection(false);
                   onDirty(true);
                 }}
               >
@@ -366,6 +399,11 @@ export function ReviewPanel({
                 ? "大类必选，小类按需。没有合适的分类，可以自己添加。"
                 : "先选择“消费”才能填写生活分类；转账、退款等单独核对资金性质。"}
             </p>
+            {expense && categoryNeedsSelection && (
+              <p className="form-error" role="status">
+                原分类已删除，请重新选择消费分类。
+              </p>
+            )}
             <div className="field-row">
               <div>
                 <label htmlFor="edit-usage">使用日期</label>

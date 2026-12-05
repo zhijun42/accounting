@@ -107,7 +107,7 @@ it("renames a category and updates its displayed name without changing bills", a
   });
   render(<App initialView="categories" />);
   await user.click(await screen.findByRole("button", { name: "编辑文化休闲" }));
-  expect(screen.getByLabelText("所属大类")).toBeDisabled();
+  expect(screen.queryByLabelText("所属大类")).toBeNull();
   await user.clear(screen.getByLabelText("分类名称"));
   await user.type(screen.getByLabelText("分类名称"), "文艺生活");
   await user.click(screen.getByRole("button", { name: "保存分类" }));

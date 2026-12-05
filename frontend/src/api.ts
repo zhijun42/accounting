@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   annualSpendingSchema,
   categoriesSchema,
+  categoriesWithUsageSchema,
   categoryDetailSchema,
   categorySpendingSchema,
   detailSchema,
@@ -108,6 +109,8 @@ export const api = {
     ),
   session: () => request("/api/session", sessionSchema),
   categories: () => request("/api/categories", categoriesSchema),
+  categoriesForManagement: () =>
+    request("/api/categories?usage=all", categoriesWithUsageSchema),
   history: (before?: number) =>
     request(
       "/api/history" +

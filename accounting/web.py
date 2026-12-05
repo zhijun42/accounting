@@ -83,6 +83,26 @@ def category_rows(connection):
     ]
 
 
+def category_usage(connection):
+    return dict(
+        connection.execute("""
+        WITH direct_usage AS (
+            SELECT category_id, COUNT(*) AS bill_count
+            FROM bills WHERE category_id IS NOT NULL GROUP BY category_id
+        ), child_usage AS (
+            SELECT c.parent_id, SUM(u.bill_count) AS bill_count
+            FROM direct_usage u JOIN categories c ON c.id = u.category_id
+            GROUP BY c.parent_id
+        )
+        SELECT c.id, COALESCE(d.bill_count, 0) + COALESCE(s.bill_count, 0)
+        FROM categories c
+        LEFT JOIN direct_usage d ON d.category_id = c.id
+        LEFT JOIN child_usage s ON s.parent_id = c.id
+        WHERE c.is_active = 1
+    """)
+    )
+
+
 def filters(parameters):
     start = parameters.get("start", "2026-01-01")
     end = parameters.get("end", "2026-12-31")
@@ -745,6 +765,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif not write and path == "/api/categories":
                 result = {"categories": category_rows(db.connection)}
+                if parameters.get("usage") == "all":
+                    result["usage"] = category_usage(db.connection)
             elif write and path == "/api/spending-filter":
                 result = update_monthly_spending_filter(db, payload)
             elif not write and path == "/api/history":

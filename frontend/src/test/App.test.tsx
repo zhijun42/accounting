@@ -46,7 +46,8 @@ it("prioritizes bill records without dashboard cards while keeping review contro
   expect(period).toHaveValue("all");
   expect(within(period).queryByRole("option", { name: /4—9/ })).toBeNull();
   const navigation = within(screen.getByRole("navigation", { name: "主导航" }));
-  expect(navigation.getAllByRole("button")).toHaveLength(4);
+  expect(navigation.getAllByRole("button")).toHaveLength(3);
+  expect(navigation.queryByRole("button", { name: /分类管理/ })).toBeNull();
   expect(navigation.getByRole("button", { name: "账单核对" })).toHaveClass(
     "active",
   );
@@ -86,6 +87,244 @@ it("reloads only the selected bill and protects an unsaved draft", async () => {
   expect(api.categories).not.toHaveBeenCalled();
   expect(api.session).not.toHaveBeenCalled();
 });
+it("manages unused categories without discarding a bill draft", async () => {
+  const user = userEvent.setup();
+  const donation = { ...categories[0]!, id: "donation", name: "公益捐赠" };
+  const all = [...categories, donation];
+  vi.mocked(api.categories).mockResolvedValue({ categories: all });
+  vi.spyOn(api, "categoriesForManagement")
+    .mockResolvedValueOnce({
+      categories: all,
+      usage: { culture: 4, sport: 2, climbing: 2, donation: 0 },
+    })
+    .mockResolvedValue({
+      categories,
+      usage: { culture: 4, sport: 2, climbing: 2 },
+    });
+  vi.spyOn(api, "categoryDetail").mockResolvedValue({
+    category: donation,
+    bill_count: 0,
+    archived_bill_count: 0,
+    child_count: 0,
+    delete_token: "a".repeat(64),
+  });
+  vi.spyOn(api, "deleteCategory").mockResolvedValue({ categories });
+  const confirm = vi.spyOn(window, "confirm");
+  render(<App />);
+  await user.selectOptions(
+    await screen.findByLabelText("交易类型"),
+    "expense:outflow",
+  );
+  await user.selectOptions(screen.getByLabelText("消费大类"), donation.id);
+  const notes = screen.getByLabelText("给这笔记录留个备注");
+  await user.type(notes, "保留的账单草稿");
+  await user.click(screen.getByRole("button", { name: /^管理分类$/ }));
+  const manager = screen.getByRole("dialog", { name: "管理分类" });
+  await within(manager).findByRole("button", { name: "删除公益捐赠" });
+  expect(
+    within(manager).getByRole("button", { name: "编辑攀岩" }),
+  ).toBeInTheDocument();
+  const search = within(manager).getByLabelText("搜索分类");
+  await user.type(search, "攀岩");
+  expect(
+    within(manager).getByRole("button", { name: "编辑攀岩" }),
+  ).toBeInTheDocument();
+  expect(
+    within(manager).queryByRole("button", { name: "删除公益捐赠" }),
+  ).toBeNull();
+  await user.clear(search);
+  await user.click(
+    within(manager).getByRole("checkbox", { name: "仅显示从未使用" }),
+  );
+  expect(
+    within(manager).queryByRole("button", { name: "编辑攀岩" }),
+  ).toBeNull();
+  await user.click(
+    within(manager).getByRole("button", { name: "删除公益捐赠" }),
+  );
+  await user.click(await screen.findByRole("button", { name: "确认删除分类" }));
+  await user.click(await screen.findByRole("button", { name: "完成" }));
+  expect(api.deleteCategory).toHaveBeenCalledWith(
+    "donation",
+    "a".repeat(64),
+    "",
+    "fictional-token",
+  );
+  expect(notes).toHaveValue("保留的账单草稿");
+  expect(screen.getByLabelText("消费大类")).toHaveValue("");
+  expect(
+    screen.getByText("原分类已删除，请重新选择消费分类。"),
+  ).toBeInTheDocument();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it("opens the shared category editor from bill management for renaming, adding and deleting children", async () => {
+  const user = userEvent.setup();
+  const renamed = { ...categories[1]!, name: "户外活动", revision: 2 };
+  const climbing = { ...categories[2]!, parent_name: renamed.name };
+  const swimming = { ...climbing, id: "swimming", name: "游泳" };
+  const management = vi
+    .spyOn(api, "categoriesForManagement")
+    .mockResolvedValue({
+      categories,
+      usage: { culture: 1, sport: 0, climbing: 0 },
+    });
+  const update = vi.spyOn(api, "updateCategory").mockResolvedValue({
+    id: renamed.id,
+    categories: [categories[0]!, renamed, climbing],
+  });
+  const create = vi.spyOn(api, "createCategory").mockResolvedValue({
+    id: swimming.id,
+    categories: [categories[0]!, renamed, climbing, swimming],
+  });
+  const preview = vi.spyOn(api, "categoryDetail").mockResolvedValue({
+    category: climbing,
+    bill_count: 0,
+    archived_bill_count: 0,
+    child_count: 0,
+    delete_token: "b".repeat(64),
+  });
+  const remove = vi.spyOn(api, "deleteCategory").mockResolvedValue({
+    categories: [categories[0]!, renamed, swimming],
+  });
+
+  render(<App />);
+  const notes = await screen.findByLabelText("给这笔记录留个备注");
+  await user.type(notes, "保留草稿");
+  await user.click(screen.getByRole("button", { name: /^管理分类$/ }));
+  await user.click(await screen.findByRole("button", { name: "编辑运动户外" }));
+  expect(
+    screen.getByRole("dialog", { name: "编辑分类 · 运动户外" }),
+  ).toHaveTextContent("涵盖所有月份和年份");
+  expect(screen.queryByLabelText("所属大类")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "编辑小类攀岩" }),
+  ).toBeInTheDocument();
+  await user.clear(screen.getByLabelText("分类名称"));
+  await user.type(screen.getByLabelText("分类名称"), renamed.name);
+  management.mockResolvedValue({
+    categories: [categories[0]!, renamed, climbing],
+    usage: { culture: 1, sport: 0, climbing: 0 },
+  });
+  await user.click(screen.getByRole("button", { name: "保存分类" }));
+  expect(update).toHaveBeenCalledWith(
+    "sport",
+    renamed.name,
+    "",
+    1,
+    "fictional-token",
+  );
+
+  await user.click(await screen.findByRole("button", { name: "编辑户外活动" }));
+  await user.click(screen.getByRole("button", { name: /添加小类/ }));
+  expect(screen.getByLabelText("所属大类")).toHaveValue("sport");
+  await user.type(screen.getByLabelText("分类名称"), swimming.name);
+  management.mockResolvedValue({
+    categories: [categories[0]!, renamed, climbing, swimming],
+    usage: { culture: 1, sport: 0, climbing: 0, swimming: 0 },
+  });
+  await user.click(screen.getByRole("button", { name: "添加分类" }));
+  expect(create).toHaveBeenCalledWith(
+    swimming.name,
+    "sport",
+    "fictional-token",
+  );
+
+  await user.click(await screen.findByRole("button", { name: "编辑户外活动" }));
+  expect(
+    screen.getByRole("button", { name: "编辑小类游泳" }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "删除小类攀岩" }));
+  expect(
+    await screen.findByRole("dialog", { name: "删除「攀岩」？" }),
+  ).toBeInTheDocument();
+  expect(preview).toHaveBeenCalledWith("climbing");
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(
+    screen.getByRole("dialog", { name: "编辑分类 · 户外活动" }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "删除小类攀岩" }));
+  management.mockResolvedValue({
+    categories: [categories[0]!, renamed, swimming],
+    usage: { culture: 1, sport: 0, swimming: 0 },
+  });
+  await user.click(await screen.findByRole("button", { name: "确认删除分类" }));
+  expect(remove).toHaveBeenCalledWith(
+    "climbing",
+    "b".repeat(64),
+    "",
+    "fictional-token",
+  );
+  const manager = await screen.findByRole("dialog", { name: "管理分类" });
+  await within(manager).findByRole("button", { name: "编辑游泳" });
+  expect(
+    within(manager).queryByRole("button", { name: "编辑攀岩" }),
+  ).toBeNull();
+  await user.click(within(manager).getByRole("button", { name: "完成" }));
+  expect(notes).toHaveValue("保留草稿");
+});
+
+it("keeps the bill draft and uses its new revision after a category migration", async () => {
+  const user = userEvent.setup();
+  const classified = {
+    ...bill,
+    kind: "expense" as const,
+    category_id: "culture",
+  };
+  const migrated = { ...classified, category_id: "sport", revision: 2 };
+  const remaining = categories.filter((category) => category.id !== "culture");
+  vi.mocked(api.detail)
+    .mockResolvedValueOnce(detailFor(classified))
+    .mockResolvedValue(detailFor(migrated));
+  vi.spyOn(api, "categoriesForManagement")
+    .mockResolvedValueOnce({
+      categories,
+      usage: { culture: 1, sport: 0, climbing: 0 },
+    })
+    .mockResolvedValue({
+      categories: remaining,
+      usage: { sport: 1, climbing: 0 },
+    });
+  vi.spyOn(api, "categoryDetail").mockResolvedValue({
+    category: categories[0]!,
+    bill_count: 1,
+    archived_bill_count: 0,
+    child_count: 0,
+    delete_token: "a".repeat(64),
+  });
+  vi.spyOn(api, "deleteCategory").mockResolvedValue({ categories: remaining });
+  const save = vi
+    .spyOn(api, "update")
+    .mockResolvedValue(detailFor({ ...migrated, revision: 3 }));
+  render(<App />);
+  await user.type(
+    await screen.findByLabelText("给这笔记录留个备注"),
+    "迁移后也保留",
+  );
+  await user.click(screen.getByRole("button", { name: /^管理分类$/ }));
+  await user.click(await screen.findByRole("button", { name: "删除文化休闲" }));
+  await user.selectOptions(
+    await screen.findByLabelText("将关联账单迁移到"),
+    "sport",
+  );
+  await user.click(screen.getByRole("button", { name: "确认删除分类" }));
+  await user.click(await screen.findByRole("button", { name: "完成" }));
+  expect(screen.getByLabelText("给这笔记录留个备注")).toHaveValue(
+    "迁移后也保留",
+  );
+  await user.selectOptions(screen.getByLabelText("消费大类"), "sport");
+  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  expect(save).toHaveBeenCalledWith(
+    bill.id,
+    expect.objectContaining({
+      revision: 2,
+      category_id: "sport",
+      notes: "迁移后也保留",
+    }),
+    "fictional-token",
+  );
+});
+
 it("omits income from list filters but permits identifying it in the editor", async () => {
   render(<App />);
   await screen.findByLabelText("消费标题");
@@ -631,7 +870,7 @@ it("requires discard approval before changing filters or leaving a dirty bill", 
   expect(confirm).toHaveBeenCalled();
   expect(screen.getByLabelText("来源平台")).toHaveValue("all");
   expect(screen.getByLabelText("给这笔记录留个备注")).toHaveValue("尚未保存");
-  await user.click(screen.getByRole("button", { name: /分类管理/ }));
+  await user.click(screen.getByRole("button", { name: /修改记录/ }));
   expect(screen.getByLabelText("给这笔记录留个备注")).toHaveValue("尚未保存");
 });
 it("ignores an older list response when a newer filter finishes first", async () => {

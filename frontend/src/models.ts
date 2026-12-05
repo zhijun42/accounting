@@ -117,6 +117,9 @@ export const sessionSchema = z.object({
 export const categoriesSchema = z.object({
   categories: z.array(categorySchema),
 });
+export const categoriesWithUsageSchema = categoriesSchema.extend({
+  usage: z.record(z.string(), integer.nonnegative()),
+});
 export const newCategorySchema = categoriesSchema.extend({ id: z.string() });
 const historyEntrySchema = auditSchema.extend({
   bill_id: text,

@@ -12,8 +12,10 @@ import type {
   View,
 } from "./models";
 import { BillList } from "./components/BillList";
+import { BillCategoryManager } from "./components/BillCategoryManager";
 import { CategoryDialog } from "./components/CategoryDialog";
 import { CategoryManager } from "./components/CategoryManager";
+import { CategoryEditor } from "./components/CategoryEditor";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { SpendingOverview } from "./components/SpendingOverview";
 import { HistoryCards } from "./components/HistoryCards";
@@ -67,6 +69,13 @@ export function App() {
   const [dialog, setDialog] = useState<{
     parent: string;
     assign: boolean;
+  } | null>(null);
+  const [editingOverviewCategory, setEditingOverviewCategory] =
+    useState<Category | null>(null);
+  const [managingBillCategories, setManagingBillCategories] = useState(false);
+  const [migratedDetail, setMigratedDetail] = useState<{
+    bill: Detail["bill"];
+    editorKey: string;
   } | null>(null);
   const [assigned, setAssigned] = useState<string | null>(null);
   const [searchOrigin, setSearchOrigin] = useState<SearchOrigin | null>(null);
@@ -349,6 +358,8 @@ export function App() {
     if (previous === route) return;
     appliedRoute.current = route;
     setDialog(null);
+    setEditingOverviewCategory(null);
+    setManagingBillCategories(false);
     const changedView = previous?.view !== route.view;
     const changedFilters =
       previous?.useMonthlyStatusDefault !== route.useMonthlyStatusDefault ||
@@ -582,6 +593,44 @@ export function App() {
   }
   const summary = list?.summary;
   const [title, subtitle] = headings[view];
+  function editOverviewCategory(id: string) {
+    const category = categories.find((item) => item.id === id);
+    if (category && discardAllowed()) setEditingOverviewCategory(category);
+  }
+
+  function finishOverviewCategoryEdit(updated: Category[], message: string) {
+    setEditingOverviewCategory(null);
+    setCategories(updated);
+    setOverviewRevision((value) => value + 1);
+    setNotice(message);
+    const current = routeRef.current;
+    const expanded = updated.some((item) => item.id === current.expanded)
+      ? current.expanded
+      : null;
+    const child =
+      expanded &&
+      updated.some(
+        (item) => item.id === current.child && item.parent_id === expanded,
+      )
+        ? current.child
+        : null;
+    if (expanded !== current.expanded || child !== current.child)
+      go(
+        {
+          ...current,
+          expanded,
+          child,
+          records: { page: 1, sort: current.records.sort },
+        },
+        {
+          replace: true,
+          preserveScroll: true,
+          resetScroll: ["category-records"],
+          bypassGuard: true,
+        },
+      );
+  }
+
   function closeDetail() {
     if (!discardAllowed()) return false;
     leaveBill();
@@ -591,9 +640,56 @@ export function App() {
     ++detailSequence.current;
     return true;
   }
+  const editorKey =
+    detail &&
+    (migratedDetail?.bill === detail.bill
+      ? migratedDetail.editorKey
+      : `${detail.bill.id}:${detail.bill.revision}`);
+
+  async function finishBillCategoryEdit(
+    updated: Category[],
+    message: string,
+    replacement?: string,
+  ) {
+    setCategories(updated);
+    setOverviewRevision((value) => value + 1);
+    setNotice(message);
+    if (
+      !replacement ||
+      !detail ||
+      !editorKey ||
+      !detail.bill.category_id ||
+      updated.some((category) => category.id === detail.bill.category_id)
+    )
+      return;
+    const expected = {
+      ...detail.bill,
+      revision: detail.bill.revision + 1,
+      category_id: replacement,
+    };
+    try {
+      const latest = await api.detail(detail.bill.id);
+      if (
+        Object.keys(expected).every((field) => {
+          const key = field as keyof typeof expected;
+          return latest.bill[key] === expected[key];
+        })
+      ) {
+        setMigratedDetail({ bill: latest.bill, editorKey });
+        setDetail(latest);
+      } else {
+        setNotice(
+          "分类已删除，但账单还有其他修改。草稿已保留，请重新核对该笔账单。",
+        );
+      }
+    } catch {
+      setNotice("分类已删除，账单详情暂未更新。草稿已保留。");
+    }
+  }
+
   const reviewPanel = detail && (
     <ReviewPanel
-      key={`${detail.bill.id}:${detail.bill.revision}`}
+      key={editorKey}
       detail={detail}
       categories={categories}
       open={open}
@@ -606,6 +702,7 @@ export function App() {
       onReload={() => void loadDetail(detail.bill.id)}
       onClose={closeDetail}
       onAddCategory={(parent) => setDialog({ parent, assign: true })}
+      onManageCategories={() => setManagingBillCategories(true)}
     />
   );
   if (!route.found)
@@ -623,7 +720,7 @@ export function App() {
           className={`review-backdrop${view === "bills" ? " bills-review-backdrop" : ""}`}
           aria-label="关闭账单弹窗"
           tabIndex={-1}
-          disabled={saving || !!dialog}
+          disabled={saving || !!dialog || managingBillCategories}
           onClick={closeDetail}
         />
       )}
@@ -659,13 +756,6 @@ export function App() {
             <small>{summary ? count(summary.total) : "—"}</small>
           </button>
           <div className="nav-divider" />
-          <button
-            className={`nav-item${view === "categories" ? " active" : ""}`}
-            disabled={saving}
-            onClick={() => void navigate("categories")}
-          >
-            <span>▦</span>分类管理
-          </button>
           <button
             className={`nav-item${view === "history" ? " active" : ""}`}
             disabled={saving}
@@ -722,6 +812,7 @@ export function App() {
                 saving={saving}
                 selected={open ? (detail?.bill.id ?? null) : null}
                 onSelect={(id) => void select(id)}
+                onEditCategory={editOverviewCategory}
                 onBeforeMonthChange={discardAllowed}
                 onMonthLoaded={rememberMonth}
                 onReady={onContentReady}
@@ -865,6 +956,33 @@ export function App() {
           </section>
         )}
       </main>
+      {managingBillCategories && (
+        <BillCategoryManager
+          token={token}
+          onClose={() => setManagingBillCategories(false)}
+          onChanged={finishBillCategoryEdit}
+          onBusy={(value) => {
+            busy.current = value;
+            setSaving(value);
+          }}
+          onDirty={markModalDirty}
+        />
+      )}
+      {editingOverviewCategory && (
+        <CategoryEditor
+          key={editingOverviewCategory.id}
+          category={editingOverviewCategory}
+          categories={categories}
+          token={token}
+          onClose={() => setEditingOverviewCategory(null)}
+          onChanged={finishOverviewCategoryEdit}
+          onBusy={(value) => {
+            busy.current = value;
+            setSaving(value);
+          }}
+          onDirty={markModalDirty}
+        />
+      )}
       {dialog && (
         <CategoryDialog
           categories={categories}

@@ -24,6 +24,7 @@ from accounting.web import (
     category_detail,
     category_rows,
     category_spending,
+    category_usage,
     create_category,
     delete_category,
     history_rows,
@@ -771,6 +772,27 @@ class ReviewTests(ReviewFixture):
 
 
 class CategoryTests(ReviewFixture):
+    def test_usage_counts_pending_and_archived_bills_under_both_child_and_root(self):
+        child = create_category(self.db, {"name": "虚构小类", "parent_id": self.category_id})["id"]
+        unused = create_category(self.db, {"name": "虚构未使用大类"})["id"]
+        first, second, *_ = [
+            row[0] for row in self.db.connection.execute("SELECT id FROM bills ORDER BY paid_at")
+        ]
+        update_bill(self.db, first, self.expense(category_id=child, confirm=False))
+        update_bill(self.db, second, self.expense(category_id=child, usage_date="2027-01-01"))
+        with self.db.batch("user", "fictional", "虚构归档"):
+            self.db.connection.execute(
+                "UPDATE bills SET deleted_at='2027-01-02T00:00:00Z', "
+                "revision=revision+1 WHERE id=?",
+                (second,),
+            )
+        usage = category_usage(self.db.connection)
+        self.assertEqual((usage[self.category_id], usage[child], usage[unused]), (2, 2, 0))
+        self.assertEqual(
+            usage[self.category_id],
+            category_detail(self.db.connection, self.category_id)["bill_count"],
+        )
+
     def category(self, identifier):
         return category_detail(self.db.connection, identifier)["category"]
 

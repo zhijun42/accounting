@@ -329,6 +329,7 @@ type Props = {
   selected: string | null;
   onSelect: (id: string) => void;
   onBeforeMonthChange: () => boolean;
+  onEditCategory?: (id: string) => void;
   onReady?: (ready: boolean) => void;
   onMonthLoaded?: (month: string) => void;
   token?: string;
@@ -342,6 +343,7 @@ export function SpendingOverview({
   selected,
   onSelect,
   onBeforeMonthChange,
+  onEditCategory,
   onReady,
   onMonthLoaded,
   token = "",
@@ -750,6 +752,15 @@ export function SpendingOverview({
                 <h2 aria-live="polite">{detailTitle}</h2>
                 {detailAmount !== undefined && (
                   <strong>{money(detailAmount)}</strong>
+                )}
+                {selectedCategory && onEditCategory && (
+                  <button
+                    className="quiet-button spending-edit-category"
+                    disabled={busy}
+                    onClick={() => onEditCategory(selectedCategory.id)}
+                  >
+                    编辑分类
+                  </button>
                 )}
                 {(selectedDay || selectedCategory) && (
                   <button

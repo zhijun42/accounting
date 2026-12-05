@@ -164,6 +164,108 @@ it("protects an unsaved monthly filter when using browser back", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("edits a category in place and preserves period, subcategory, sort and scroll", async () => {
+  const user = userEvent.setup();
+  const climb = {
+    ...spendingRecord,
+    root_category_id: "sport",
+    root_category_name: "运动户外",
+    category_id: "climbing",
+    category_name: "攀岩",
+    parent_category_name: "运动户外",
+  };
+  const renamed = { ...categories[1]!, name: "户外活动", revision: 2 };
+  vi.mocked(api.annualSpending)
+    .mockResolvedValueOnce(annualSpendingFor([climb]))
+    .mockResolvedValue(
+      annualSpendingFor([
+        {
+          ...climb,
+          root_category_name: renamed.name,
+          parent_category_name: renamed.name,
+        },
+      ]),
+    );
+  vi.spyOn(api, "updateCategory").mockResolvedValue({
+    id: renamed.id,
+    categories: categories.map((item) =>
+      item.id === renamed.id ? renamed : item,
+    ),
+  });
+  const path =
+    "/overview?year=2026&category=sport&subcategory=climbing&sort=date";
+  const router = open(path);
+  const scroller = await screen.findByRole("region", { name: "滚动消费明细" });
+  scroller.scrollTop = 170;
+  fireEvent.scroll(scroller);
+  await user.click(screen.getByRole("button", { name: "编辑分类" }));
+  const dialog = screen.getByRole("dialog", { name: "编辑分类 · 运动户外" });
+  expect(dialog).toHaveTextContent("涵盖所有月份和年份");
+  expect(within(dialog).queryByLabelText("所属大类")).toBeNull();
+  expect(
+    within(dialog).getByRole("button", { name: "编辑小类攀岩" }),
+  ).toBeInTheDocument();
+  expect(
+    within(dialog).getByRole("button", { name: "删除小类攀岩" }),
+  ).toBeInTheDocument();
+  await user.clear(within(dialog).getByLabelText("分类名称"));
+  await user.type(within(dialog).getByLabelText("分类名称"), renamed.name);
+  await user.click(within(dialog).getByRole("button", { name: "保存分类" }));
+  await screen.findByRole("heading", { name: renamed.name });
+  expect(api.updateCategory).toHaveBeenCalledWith(
+    "sport",
+    renamed.name,
+    "",
+    1,
+    "fictional-token",
+  );
+  expect(screen.getByRole("region", { name: "滚动消费明细" })).toBe(scroller);
+  expect(scroller.scrollTop).toBe(170);
+  expect(router.state.location.pathname + router.state.location.search).toBe(
+    path,
+  );
+});
+
+it("includes unused children in the category editor and previews deletion separately", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.categories).mockResolvedValue({
+    categories: [
+      ...categories,
+      {
+        id: "film",
+        name: "电影",
+        parent_id: "culture",
+        parent_name: "文化休闲",
+        revision: 1,
+      },
+    ],
+  });
+  vi.spyOn(api, "categoryDetail").mockResolvedValue({
+    category: categories[0]!,
+    bill_count: 2,
+    archived_bill_count: 0,
+    child_count: 1,
+    delete_token: "a".repeat(64),
+  });
+  open("/overview?month=2026-09&category=culture");
+  await user.click(await screen.findByRole("button", { name: "编辑分类" }));
+  await user.click(screen.getByRole("button", { name: "编辑小类电影" }));
+  expect(
+    screen.getByRole("dialog", { name: "编辑分类 · 电影" }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  await user.click(screen.getByRole("button", { name: "删除分类" }));
+  expect(
+    screen.getByRole("dialog", { name: "删除「文化休闲」？" }),
+  ).toHaveTextContent("所有月份和年份");
+  await screen.findByLabelText("将关联账单迁移到");
+  expect(screen.getByRole("button", { name: "确认删除分类" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(
+    screen.getByRole("dialog", { name: "编辑分类 · 文化休闲" }),
+  ).toBeInTheDocument();
+});
+
 it("blocks browser back while saving the monthly filter and unlocks after success", async () => {
   const user = userEvent.setup();
   let finish!: (result: ReturnType<typeof spendingFor>) => void;

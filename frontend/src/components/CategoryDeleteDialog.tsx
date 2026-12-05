@@ -15,7 +15,10 @@ export function CategoryDeleteDialog({
   categories: Category[];
   token: string;
   onClose: () => void;
-  onDeleted: (categories: Category[]) => void;
+  onDeleted: (
+    categories: Category[],
+    replacement: string,
+  ) => void | Promise<void>;
   onBusy: (busy: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -56,7 +59,7 @@ export function CategoryDeleteDialog({
         replacement,
         token,
       );
-      onDeleted(result.categories);
+      await onDeleted(result.categories, replacement);
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -81,7 +84,9 @@ export function CategoryDeleteDialog({
       >
         <div className="dialog-heading">
           <h2 id="delete-category-title">删除「{category.name}」？</h2>
-          <p>分类会从界面移除，原始流水与审计历史保留，不会删除消费。</p>
+          <p>
+            删除会影响所有月份和年份使用此分类的账单。账单、原始流水与审计历史都会保留。
+          </p>
         </div>
         {loading && <p role="status">正在检查关联账单…</p>}
         <fieldset disabled={busy}>

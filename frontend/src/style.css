@@ -510,6 +510,9 @@ textarea:focus {
 .spending-detail-heading .spending-clear-selection {
   margin-left: auto;
 }
+.spending-detail-heading .spending-edit-category {
+  color: #245faa;
+}
 .calendar-overview {
   display: flex;
   flex-wrap: wrap;
@@ -1439,6 +1442,10 @@ dialog select {
 .field-label label {
   margin-bottom: 7px;
 }
+.review-category-actions {
+  display: flex;
+  gap: 12px;
+}
 .text-button {
   border: 0;
   background: none;
@@ -1812,6 +1819,83 @@ dialog::backdrop {
   gap: 9px;
   justify-content: flex-end;
   margin-top: 24px;
+}
+.dialog-actions .category-delete {
+  margin-right: auto;
+}
+.category-edit-children {
+  margin-top: 16px;
+}
+.category-edit-children h3 {
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.category-edit-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+}
+.category-edit-child span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.bill-category-manager {
+  width: min(520px, calc(100vw - 35px));
+  max-height: calc(100dvh - 32px);
+  display: none;
+  flex-direction: column;
+}
+.bill-category-manager[open] {
+  display: flex;
+}
+.bill-category-manager .dialog-heading {
+  margin-bottom: 0;
+}
+.bill-category-manager-controls,
+.bill-category-manager-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bill-category-manager-controls {
+  justify-content: space-between;
+}
+.bill-category-manager-controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0;
+}
+.bill-category-manager-controls input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+.bill-category-manager-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.bill-category-manager-item {
+  border-top: 1px solid var(--line);
+  padding: 10px 3px;
+  font-size: 12px;
+}
+.bill-category-manager-item > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bill-category-manager-item small {
+  display: block;
+  margin-top: 3px;
+  color: #71826c;
+}
+.bill-category-manager .dialog-actions {
+  margin-top: 14px;
 }
 .toast {
   position: fixed;
