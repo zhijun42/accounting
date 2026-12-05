@@ -17,7 +17,7 @@ import { CategoryManager } from "./components/CategoryManager";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { SpendingOverview } from "./components/SpendingOverview";
 import { History } from "./components/shared";
-import { parseRoute, routeURL, RouteContext } from "./routing";
+import { defaultFilters, parseRoute, routeURL, RouteContext } from "./routing";
 import type { RouteOptions, RouteState } from "./routing";
 import {
   rememberedSelection,
@@ -198,31 +198,61 @@ export function App() {
       const requestedFilters = JSON.stringify(next);
       const request = ++sequence.current;
       ++detailSequence.current;
+      const useMonthlyDefault =
+        routeRef.current.view === "bills" &&
+        routeRef.current.useMonthlyStatusDefault &&
+        JSON.stringify(routeRef.current.filters) === requestedFilters;
       setLoading(true);
       setError("");
       if (!preserved) setDetail(null);
       try {
-        let result = await api.list(next);
+        const unfilteredMonth =
+          useMonthlyDefault &&
+          (next.provider !== "all" ||
+            next.kind !== "all" ||
+            next.category !== "all" ||
+            next.q !== "");
+        let result = await api.list(
+          unfilteredMonth
+            ? { ...defaultFilters, period: next.period, page: next.page }
+            : next,
+        );
+        if (request !== sequence.current) return null;
+        const hasPending = useMonthlyDefault && result.summary.pending > 0;
+        if (hasPending) next = { ...next, status: "pending" };
+        if (unfilteredMonth || hasPending) result = await api.list(next);
+        if (request !== sequence.current) return null;
         const pages = Math.max(1, Math.ceil(result.total / result.page_size));
-        if (next.page > pages) {
+        const needsClamping = next.page > pages;
+        if (needsClamping) {
           next = { ...next, page: pages };
           result = await api.list(next);
-          if (
-            request === sequence.current &&
-            routeRef.current.view === "bills" &&
-            JSON.stringify(routeRef.current.filters) === requestedFilters
-          ) {
-            bypass.current = true;
-            void Promise.resolve(
-              routerNavigate(routeURL({ ...routeRef.current, filters: next }), {
-                replace: true,
-              }),
-            ).finally(() => {
-              bypass.current = false;
-            });
-          }
         }
         if (request !== sequence.current) return null;
+        if (
+          (useMonthlyDefault || needsClamping) &&
+          routeRef.current.view === "bills" &&
+          JSON.stringify(routeRef.current.filters) === requestedFilters
+        ) {
+          const resolved = {
+            ...routeRef.current,
+            filters: next,
+            useMonthlyStatusDefault: false,
+          };
+          appliedRoute.current = resolved;
+          bypass.current = true;
+          void Promise.resolve(
+            routerNavigate(routeURL(resolved), {
+              replace: true,
+              state: {
+                ...locationRef.current.state,
+                scrollFrom: locationRef.current.key,
+              },
+            }),
+          ).finally(() => {
+            bypass.current = false;
+          });
+        }
         setFilters(next);
         setList(result);
         const id = chooseDetail
@@ -320,6 +350,7 @@ export function App() {
     setDialog(null);
     const changedView = previous?.view !== route.view;
     const changedFilters =
+      previous?.useMonthlyStatusDefault !== route.useMonthlyStatusDefault ||
       JSON.stringify(previous?.filters) !== JSON.stringify(route.filters);
     if (!changedView && !changedFilters && previous?.billId === route.billId)
       return;
@@ -403,7 +434,13 @@ export function App() {
   }
   function changeFilters(next: Filters) {
     setScrollRestore(null);
-    go({ ...routeRef.current, filters: next, billId: null });
+    const changedPeriod = next.period !== filters.period;
+    go({
+      ...routeRef.current,
+      filters: changedPeriod ? { ...next, status: "all" } : next,
+      useMonthlyStatusDefault: changedPeriod && next.period !== "all",
+      billId: null,
+    });
   }
   function search(query: string, scrollTop: number) {
     if (loading || !discardAllowed()) return;

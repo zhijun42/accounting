@@ -77,6 +77,8 @@ it.each([
     "/bills",
   ],
   ["/categories/culture", "?sort=amount&page=1", "/categories/culture"],
+  ["/bills", "?status=all&period=10", "/bills?status=all&period=10"],
+  ["/bills", "?period=10", "/bills?period=10"],
   [
     "/overview",
     "?month=2026-09&day=21&category=culture&sort=amount&page=1&daySort=date&dayPage=1",
@@ -312,6 +314,87 @@ it.each([
     );
   },
 );
+
+it("defaults a month with pending bills to both AI states and preserves a manual override", async () => {
+  const user = userEvent.setup();
+  const checked = {
+    ...bill,
+    description: "虚构已检查待核对",
+    ai_reviewed: true,
+  };
+  const unchecked = {
+    ...bill,
+    id: "unchecked",
+    description: "虚构未检查待核对",
+  };
+  const confirmed = {
+    ...bill,
+    id: "confirmed",
+    description: "虚构已确认",
+    review_status: "user_confirmed" as const,
+  };
+  const both = listFor([checked, unchecked]);
+  const all = listFor([checked, unchecked, confirmed]);
+  vi.mocked(api.list).mockImplementation(async (filters) => {
+    if (filters.period === "09") return listFor([confirmed]);
+    if (filters.period === "10" && filters.status === "pending")
+      return { ...both, summary: all.summary };
+    return all;
+  });
+  const router = open("/bills?status=ai_reviewed_pending");
+  const month = await screen.findByLabelText("支付日期范围");
+  await user.selectOptions(month, "10");
+  await waitFor(() =>
+    expect(router.state.location.search).toBe("?status=pending&period=10"),
+  );
+  expect(screen.getByLabelText("核对状态筛选")).toHaveValue("pending");
+  expect(
+    screen.getByRole("row", { name: /虚构已检查待核对/ }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("row", { name: /虚构未检查待核对/ }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("row", { name: /虚构已确认/ })).toBeNull();
+
+  const status = screen.getByLabelText("核对状态筛选");
+  await user.selectOptions(status, "all");
+  await screen.findByRole("row", { name: /虚构已确认/ });
+  expect(router.state.location.search).toBe("?status=all&period=10");
+  await user.selectOptions(month, "09");
+  await waitFor(() =>
+    expect(router.state.location.search).toBe("?status=all&period=09"),
+  );
+  expect(status).toHaveValue("all");
+  expect(screen.getByRole("row", { name: /虚构已确认/ })).toBeInTheDocument();
+  await act(async () => {
+    await router.navigate(-1);
+  });
+  expect(router.state.location.search).toBe("?status=all&period=10");
+  await screen.findByRole("row", { name: /虚构已确认/ });
+  expect(status).toHaveValue("all");
+});
+
+it("uses month-wide pending counts before applying other filters", async () => {
+  vi.mocked(api.list).mockImplementation(async (filters) =>
+    filters.provider === "all" ? listFor([bill]) : listFor([]),
+  );
+  const router = open("/bills?period=10&provider=wechat");
+  await waitFor(() =>
+    expect(router.state.location.search).toBe(
+      "?status=pending&period=10&provider=wechat",
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.getByLabelText("核对状态筛选")).toHaveValue("pending"),
+  );
+  expect(api.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      status: "pending",
+      provider: "wechat",
+      period: "10",
+    }),
+  );
+});
 
 it("records status changes, omits the default and restores paging and scroll on back", async () => {
   const user = userEvent.setup();

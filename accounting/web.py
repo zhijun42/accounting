@@ -81,8 +81,8 @@ def category_rows(connection):
 
 
 def filters(parameters):
-    start = parameters.get("start", "2026-04-01")
-    end = parameters.get("end", "2026-09-30")
+    start = parameters.get("start", "2026-01-01")
+    end = parameters.get("end", "2026-12-31")
     if (
         not start
         or not end

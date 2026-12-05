@@ -11,7 +11,7 @@ function setup(overrides: Partial<ComponentProps<typeof BillList>> = {}) {
       list={{ ...listFor(), total: 501 }}
       filters={{
         status: "all",
-        period: "scope",
+        period: "all",
         provider: "all",
         kind: "all",
         category: "all",

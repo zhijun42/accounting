@@ -120,12 +120,15 @@ class ReviewTests(ReviewFixture):
         self.assertIs(reviewed["items"][0]["ai_reviewed"], True)
         self.assertEqual(reviewed["items"][0]["kind"], "pending")
         self.assertIsNone(reviewed["items"][0]["category_id"])
-        self.assertEqual(reviewed["summary"]["pending"], 2)
+        self.assertEqual(reviewed["summary"]["pending"], 3)
         self.assertEqual(reviewed["summary"]["ai_reviewed_pending"], 1)
-        self.assertEqual(reviewed["summary"]["ai_unreviewed_pending"], 1)
+        self.assertEqual(reviewed["summary"]["ai_unreviewed_pending"], 2)
         unseen = list_bills(self.db.connection, {"status": "ai_unreviewed_pending"})
-        self.assertEqual(unseen["total"], 1)
+        self.assertEqual(unseen["total"], 2)
         self.assertIs(unseen["items"][0]["ai_reviewed"], False)
+        pending = list_bills(self.db.connection, {"status": "pending"})
+        self.assertEqual(pending["total"], 3)
+        self.assertEqual({row["ai_reviewed"] for row in pending["items"]}, {True, False})
         self.assertIs(bill_detail(self.db.connection, self.bill_id)["bill"]["ai_reviewed"], True)
 
     def test_category_and_unrelated_ai_edits_do_not_imply_an_ai_check(self):
@@ -138,7 +141,7 @@ class ReviewTests(ReviewFixture):
         self.assertIsNotNone(result["bill"]["category_id"])
         self.assertIs(result["bill"]["ai_reviewed"], False)
         self.assertEqual(
-            list_bills(self.db.connection, {"status": "ai_unreviewed_pending"})["total"], 2
+            list_bills(self.db.connection, {"status": "ai_unreviewed_pending"})["total"], 3
         )
         with self.assertRaises(APIError):
             update_bill(self.db, self.bill_id, {"revision": 3, "ai_reviewed": True})
@@ -155,7 +158,7 @@ class ReviewTests(ReviewFixture):
                 list_bills(reopened.connection, {"status": "ai_reviewed_pending"})["total"], 0
             )
             self.assertEqual(
-                list_bills(reopened.connection, {"status": "ai_unreviewed_pending"})["total"], 1
+                list_bills(reopened.connection, {"status": "ai_unreviewed_pending"})["total"], 2
             )
             self.assertEqual(list_bills(reopened.connection, {"status": "confirmed"})["total"], 1)
             self.assertIs(
@@ -199,10 +202,10 @@ class ReviewTests(ReviewFixture):
         self.assertEqual(result["summary"]["ai_reviewed_pending"], 0)
 
     def test_date_scope_and_pagination_are_explicit(self):
-        scoped = list_bills(self.db.connection, {})
-        self.assertEqual(scoped["total"], 2)
-        self.assertEqual(scoped["summary"]["pending"], 2)
-        self.assertEqual(list_bills(self.db.connection, {"end": "2026-12-31"})["total"], 3)
+        full_year = list_bills(self.db.connection, {})
+        self.assertEqual(full_year["total"], 3)
+        self.assertEqual(full_year["summary"]["pending"], 3)
+        self.assertEqual(list_bills(self.db.connection, {"end": "2026-09-30"})["total"], 2)
         for parameters in (
             {"start": "2026-02-30"},
             {"page": "no"},
@@ -228,8 +231,8 @@ class ReviewTests(ReviewFixture):
         self.assertEqual(result["bill"]["kind"], "income")
         self.ai_check()
         all_rows = list_bills(self.db.connection, {})
-        self.assertEqual(all_rows["total"], 1)
-        self.assertEqual(all_rows["summary"]["total"], 1)
+        self.assertEqual(all_rows["total"], 2)
+        self.assertEqual(all_rows["summary"]["total"], 2)
         self.assertEqual(all_rows["summary"]["confirmed"], 0)
         self.assertEqual(all_rows["summary"]["ai_reviewed_pending"], 0)
         self.assertEqual(list_bills(self.db.connection, {"kind": "income"})["total"], 0)
@@ -349,8 +352,8 @@ class ReviewTests(ReviewFixture):
         ):
             self.assertIn(ids[identifier], visible)
         self.assertIn(self.bill_id, visible)
-        self.assertEqual(result["total"], 10)
-        self.assertEqual(result["summary"]["pending"], 10)
+        self.assertEqual(result["total"], 11)
+        self.assertEqual(result["summary"]["pending"], 11)
         self.assertEqual(list_bills(self.db.connection, {"q": "虚构改名的收益"})["total"], 1)
         self.assertEqual(self.db.connection.total_changes, changes)
         self.assertEqual(
@@ -384,15 +387,15 @@ class ReviewTests(ReviewFixture):
                 )
             ],
         )
-        self.assertEqual(list_bills(self.db.connection, {})["total"], 62)
+        self.assertEqual(list_bills(self.db.connection, {})["total"], 63)
         for row in self.db.connection.execute(
             "SELECT id,revision FROM bill_details WHERE transaction_id LIKE 'fictional-income-%'"
         ).fetchall():
             update_bill(self.db, row["id"], {"revision": row["revision"], "kind": "income"})
         result = list_bills(self.db.connection, {})
-        self.assertEqual(result["total"], 2)
-        self.assertEqual(len(result["items"]), 2)
-        self.assertEqual(result["summary"]["total"], 2)
+        self.assertEqual(result["total"], 3)
+        self.assertEqual(len(result["items"]), 3)
+        self.assertEqual(result["summary"]["total"], 3)
         self.assertFalse(list_bills(self.db.connection, {"page": "2"})["items"])
 
     def test_internal_transfer_save_hides_the_bill_without_changing_raw_or_amount(self):
@@ -405,7 +408,7 @@ class ReviewTests(ReviewFixture):
         self.assertEqual(
             (result["bill"]["kind"], result["bill"]["amount_cents"]), ("internal_transfer", 1200)
         )
-        self.assertEqual(list_bills(self.db.connection, {})["total"], 1)
+        self.assertEqual(list_bills(self.db.connection, {})["total"], 2)
         self.assertEqual(list_bills(self.db.connection, {"kind": "internal_transfer"})["total"], 0)
         self.assertFalse(history_rows(self.db.connection))
         self.assertTrue(history_rows(self.db.connection, self.bill_id))
@@ -465,8 +468,8 @@ class ReviewTests(ReviewFixture):
             )
         self.ai_check()
         result = list_bills(self.db.connection, {"category": "unclassified"})
-        self.assertEqual(result["total"], 3)
-        self.assertEqual(result["summary"]["total"], 3)
+        self.assertEqual(result["total"], 4)
+        self.assertEqual(result["summary"]["total"], 4)
         self.assertEqual(result["summary"]["ai_reviewed_pending"], 1)
         self.assertTrue(
             all(
@@ -490,7 +493,7 @@ class ReviewTests(ReviewFixture):
             list_bills(
                 self.db.connection, {"category": "unclassified", "status": "ai_unreviewed_pending"}
             )["total"],
-            2,
+            3,
         )
         self.assertEqual(
             list_bills(self.db.connection, {"category": "categorized", "status": "confirmed"})[
@@ -515,7 +518,7 @@ class ReviewTests(ReviewFixture):
             list_bills(self.db.connection, {"category": "unclassified", "start": "2026-09-01"})[
                 "total"
             ],
-            1,
+            2,
         )
         with self.assertRaises(APIError):
             list_bills(self.db.connection, {"category": "unknown"})
@@ -1133,7 +1136,7 @@ class HTTPTests(ReviewFixture):
         self.assertIs(json.loads(body)["bill"]["ai_reviewed"], True)
         status, _, body = self.request("/api/bills?status=ai_unreviewed_pending")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["total"], 1)
+        self.assertEqual(json.loads(body)["total"], 2)
 
     def test_http_title_save_and_category_filter(self):
         endpoint = "/api/bills/" + self.bill_id
@@ -1145,7 +1148,7 @@ class HTTPTests(ReviewFixture):
         self.assertEqual(self.request(endpoint, self.expense(revision=2))[0], 200)
         status, _, body = self.request("/api/bills?category=unclassified")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["total"], 1)
+        self.assertEqual(json.loads(body)["total"], 2)
         self.assertNotEqual(json.loads(body)["items"][0]["id"], self.bill_id)
         status, _, body = self.request("/api/bills?category=categorized&status=confirmed")
         self.assertEqual(status, 200)
@@ -1162,7 +1165,7 @@ class HTTPTests(ReviewFixture):
         self.assertEqual(self.request(endpoint)[0], 404)
         status, _, body = self.request("/api/bills")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["total"], 1)
+        self.assertEqual(json.loads(body)["total"], 2)
         status, _, body = self.request("/api/history")
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(body)["items"])

@@ -38,7 +38,7 @@ describe("money and local dates", () => {
   it("uses Shanghai date boundaries and real calendar month lengths", () => {
     expect(dateText("2026-01-31T17:00:00Z")).toContain("2026/02/01");
     expect(dateRange("02")).toEqual(["2026-02-01", "2026-02-28"]);
-    expect(dateRange("scope")).toEqual(["2026-04-01", "2026-09-30"]);
+    expect(dateRange("all")).toEqual(["2026-01-01", "2026-12-31"]);
     expect(() => dateRange("13")).toThrow();
   });
   it("resolves root and optional child categories", () => {

@@ -42,7 +42,9 @@ it("prioritizes bill records without dashboard cards while keeping review contro
   expect(screen.queryByText("当前范围的记录")).toBeNull();
   expect(screen.queryByText("等待你的核对")).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
-  expect(screen.getByLabelText("支付日期范围")).toHaveValue("scope");
+  const period = screen.getByLabelText("支付日期范围");
+  expect(period).toHaveValue("all");
+  expect(within(period).queryByRole("option", { name: /4—9/ })).toBeNull();
   const navigation = within(screen.getByRole("navigation", { name: "主导航" }));
   expect(navigation.getAllByRole("button")).toHaveLength(4);
   expect(navigation.getByRole("button", { name: "账单核对" })).toHaveClass(
@@ -146,7 +148,7 @@ it("jumps directly to a page using Enter, preserving filters and resetting scrol
     await screen.findByRole("row", { name: /虚构第8页/ }),
   ).toBeInTheDocument();
   expect(api.list).toHaveBeenLastCalledWith(
-    expect.objectContaining({ page: 8, provider: "wechat", period: "scope" }),
+    expect.objectContaining({ page: 8, provider: "wechat", period: "all" }),
   );
   expect(input).toHaveValue(8);
   expect(scroller.scrollTop).toBe(0);
@@ -200,7 +202,12 @@ it("filters reviewed and unreviewed pending bills from one navigation entry", as
   render(<App />);
   await screen.findByLabelText("资金性质");
   const statusFilter = screen.getByLabelText("核对状态筛选");
-  expect(within(statusFilter).getAllByRole("option")).toHaveLength(4);
+  expect(
+    within(statusFilter).getByRole("option", { name: "AI已检查待核对" }),
+  ).toBeInTheDocument();
+  expect(
+    within(statusFilter).getByRole("option", { name: "AI未检查待核对" }),
+  ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "账单核对" })).toHaveTextContent(
     "2",
   );

@@ -78,7 +78,7 @@ it("sends the explicit AI pending filter and validates AI review booleans", asyn
   vi.stubGlobal("fetch", fetch);
   await api.list({
     status: "ai_reviewed_pending",
-    period: "scope",
+    period: "all",
     provider: "all",
     kind: "all",
     category: "unclassified",

@@ -4,7 +4,7 @@ import { statusSchema } from "./models";
 
 export const defaultFilters: Filters = {
   status: "all",
-  period: "scope",
+  period: "all",
   provider: "all",
   kind: "all",
   category: "all",
@@ -24,6 +24,7 @@ export type RouteState = OverviewNavigation & {
   categoryId: string | null;
   billId: string | null;
   filters: Filters;
+  useMonthlyStatusDefault: boolean;
   records: RecordNavigation;
   dailyRecords: RecordNavigation;
   found: boolean;
@@ -88,6 +89,26 @@ export function parseRoute(pathname: string, search: string): RouteState {
     Number(dayValue) <= (lastDay?.getUTCDate() ?? 31)
       ? Number(dayValue)
       : null;
+  const period = choice(
+    query.get("period"),
+    [
+      "all",
+      "01",
+      "02",
+      "03",
+      "04",
+      "05",
+      "06",
+      "07",
+      "08",
+      "09",
+      "10",
+      "11",
+      "12",
+    ],
+    defaultFilters.period,
+  );
+  const requestedStatus = statusSchema.safeParse(query.get("status"));
   return {
     view,
     found:
@@ -109,28 +130,11 @@ export function parseRoute(pathname: string, search: string): RouteState {
       page: positive(query.get("dayPage")),
       sort: choice(query.get("daySort"), ["date", "amount"], "date"),
     },
+    useMonthlyStatusDefault:
+      view === "bills" && period !== "all" && !requestedStatus.success,
     filters: {
-      status: choice(query.get("status"), statusSchema.options, "all"),
-      period: choice(
-        query.get("period"),
-        [
-          "scope",
-          "all",
-          "01",
-          "02",
-          "03",
-          "04",
-          "05",
-          "06",
-          "07",
-          "08",
-          "09",
-          "10",
-          "11",
-          "12",
-        ],
-        "scope",
-      ),
+      status: requestedStatus.data ?? "all",
+      period,
       provider: choice(
         query.get("provider"),
         ["all", "alipay", "wechat", "meituan", "icbc", "manual"],
@@ -195,8 +199,13 @@ export function routeURL(route: RouteState): string {
     }
   } else if (route.view === "bills") {
     path = "/bills";
+    if (!route.useMonthlyStatusDefault)
+      put(
+        "status",
+        route.filters.status,
+        route.filters.period === "all" ? "all" : undefined,
+      );
     for (const key of [
-      "status",
       "period",
       "provider",
       "kind",

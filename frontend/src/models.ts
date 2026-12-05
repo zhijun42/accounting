@@ -24,6 +24,7 @@ export const paymentSchema = z.enum(["settled", "pending", "voided"]);
 export const inclusionSchema = z.enum(["included", "excluded"]);
 export const statusSchema = z.enum([
   "all",
+  "pending",
   "ai_reviewed_pending",
   "ai_unreviewed_pending",
   "confirmed",

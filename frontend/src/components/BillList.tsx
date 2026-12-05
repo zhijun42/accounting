@@ -13,6 +13,7 @@ import { Options, SourcePill } from "./shared";
 
 const statuses = {
   all: "全部记录",
+  pending: "未核对",
   ai_reviewed_pending: "AI已检查待核对",
   ai_unreviewed_pending: "AI未检查待核对",
   confirmed: "已确认",
@@ -136,7 +137,6 @@ export function BillList({
             onFilter({ ...filters, period: event.target.value, page: 1 })
           }
         >
-          <option value="scope">2026 年 4—9 月</option>
           <option value="all">2026 年全部日期</option>
           {Array.from({ length: 12 }, (_, index) => (
             <option key={index} value={String(index + 1).padStart(2, "0")}>
