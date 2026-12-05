@@ -263,11 +263,6 @@ def parse_xlsx(path, blob, profile):
     records = []
     try:
         for sheet in workbook:
-            iterator = sheet.iter_rows()
-            first = next(iterator, None)
-            if first is None:
-                continue
-            headers = [clean(c.value) for c in first]
             required = {
                 "交易时间",
                 "交易类型",
@@ -281,9 +276,28 @@ def parse_xlsx(path, blob, profile):
                 "商户单号",
                 "备注",
             }
-            if not required.issubset(headers):
+            rows = enumerate(sheet.iter_rows(), 1)
+            sheet_start = len(records)
+            declared = None
+            saw_preamble = False
+            for row_number, cells in rows:
+                headers = [clean(c.value) for c in cells]
+                if required.issubset(headers):
+                    break
+                nonempty = [value for value in headers if value]
+                if not nonempty:
+                    continue
+                if len(nonempty) != 1 or (not saw_preamble and nonempty != ["微信支付账单明细"]):
+                    raise ValueError("Unrecognized WeChat sheet header")
+                saw_preamble = True
+                count = re.fullmatch(r"共\s*(\d+)\s*笔记录", nonempty[0])
+                if count:
+                    declared = int(count.group(1))
+            else:
+                if not saw_preamble:
+                    continue
                 raise ValueError("Unrecognized WeChat sheet header")
-            for row_number, cells in enumerate(iterator, 2):
+            for row_number, cells in rows:
                 values = [c.value for c in cells]
                 if not any(v is not None and clean(v) for v in values):
                     continue
@@ -299,6 +313,8 @@ def parse_xlsx(path, blob, profile):
                         [c.data_type for c in cells],
                     )
                 )
+            if declared is not None and len(records) - sheet_start != declared:
+                raise ValueError("WeChat source record count does not match")
     finally:
         workbook.close()
     if not records:

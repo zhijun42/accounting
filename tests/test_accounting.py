@@ -17,6 +17,7 @@ from accounting.importers import (
     finalize,
     identifier,
     parse_csv,
+    parse_xlsx,
     utc_time,
 )
 from accounting.ingest import import_statements, insert, payment_status
@@ -47,6 +48,58 @@ def statement(records, name="fictional.csv"):
 
 
 class ParsingTests(unittest.TestCase):
+    def test_wechat_export_with_preamble_keeps_row_and_text_ids(self):
+        from openpyxl import Workbook
+
+        book = Workbook()
+        sheet = book.active
+        sheet.append(["微信支付账单明细"])
+        sheet.append(["共1笔记录"])
+        sheet.append(["----------------------微信支付账单明细列表--------------------"])
+        sheet.append(
+            [
+                "交易时间",
+                "交易类型",
+                "交易对方",
+                "商品",
+                "收/支",
+                "金额(元)",
+                "支付方式",
+                "当前状态",
+                "交易单号",
+                "商户单号",
+                "备注",
+            ]
+        )
+        sheet.append(
+            [
+                "2026-10-01 15:30:00",
+                "商户消费",
+                "虚构商户",
+                "虚构商品",
+                "支出",
+                12.34,
+                "零钱",
+                "支付成功",
+                "000123",
+                "000456",
+                "",
+            ]
+        )
+        stream = io.BytesIO()
+        book.save(stream)
+        result = parse_xlsx(Path("fixture.xlsx"), stream.getvalue(), "personal")
+        self.assertEqual(len(result.records), 1)
+        self.assertEqual(result.records[0].locator["row"], 5)
+        self.assertEqual(result.records[0].transaction_id, "000123")
+        self.assertEqual(result.records[0].amount_cents, 1234)
+        sheet["A2"] = "共2笔记录"
+        stream = io.BytesIO()
+        book.save(stream)
+        with self.assertRaisesRegex(ValueError, "source record count"):
+            parse_xlsx(Path("fixture.xlsx"), stream.getvalue(), "personal")
+        book.close()
+
     def test_status_normalization_requires_an_explicit_source_status(self):
         for provider in ("alipay", "wechat", "meituan", "icbc"):
             with self.subTest(provider=provider):

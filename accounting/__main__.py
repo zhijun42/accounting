@@ -16,7 +16,12 @@ def main():
     importer = commands.add_parser(
         "import", help="Import all top-level CSV/XLSX/PDF statements atomically"
     )
-    importer.add_argument("--input-dir", type=Path, default=Path("."))
+    importer.add_argument(
+        "--input-dir",
+        type=Path,
+        default=Path("data/imports"),
+        help="Directory containing statements (default: %(default)s)",
+    )
     importer.add_argument("--database", type=Path, default=Path("data/accounting.sqlite3"))
     importer.add_argument(
         "--profile",

@@ -1,7 +1,7 @@
 PYTHON ?= python3
 NPM ?= npm
 DATABASE ?= data/accounting.sqlite3
-INPUT_DIR ?= .
+INPUT_DIR ?= data/imports
 PORT ?= 8765
 
 .PHONY: test test-python test-ui import stats serve install-ui build-ui check-ui dev-ui format-ui check-format-ui format-python check-format-python
