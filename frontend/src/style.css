@@ -131,7 +131,7 @@ textarea:focus {
   border: 0;
   background: none;
   width: 100%;
-  padding: 13px 13px;
+  padding: 9px 13px;
   border-radius: 7px;
   display: flex;
   gap: 12px;
@@ -141,11 +141,22 @@ textarea:focus {
   color: #7b8880;
   margin-bottom: 5px;
 }
-.nav-item > span {
-  font-size: 18px;
-  line-height: 1;
+.nav-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 8px;
+  color: #3b6852;
+  background: #eaf0e7;
+}
+.nav-icon svg {
   width: 18px;
-  flex-shrink: 0;
+  height: 18px;
+}
+.nav-item.active .nav-icon {
+  background: #d6e6d9;
 }
 .nav-text {
   flex: 1;
@@ -1973,7 +1984,7 @@ dialog::backdrop {
   }
   .nav-item {
     font-size: 12px;
-    padding: 12px 10px;
+    padding: 9px 10px;
   }
   .records-heading {
     padding: 12px 15px;
@@ -2007,13 +2018,8 @@ dialog::backdrop {
     display: none;
   }
   .nav-item {
-    font-size: 0;
     justify-content: center;
-    padding: 15px 0;
-  }
-  .nav-item > span {
-    font-size: 20px;
-    width: auto;
+    padding: 9px 0;
   }
   .nav-divider {
     margin: 18px 5px;

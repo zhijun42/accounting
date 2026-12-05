@@ -16,6 +16,7 @@ import { BillCategoryManager } from "./components/BillCategoryManager";
 import { CategoryDialog } from "./components/CategoryDialog";
 import { CategoryManager } from "./components/CategoryManager";
 import { CategoryEditor } from "./components/CategoryEditor";
+import { NavIcon } from "./components/NavIcon";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { SpendingOverview } from "./components/SpendingOverview";
 import { HistoryCards } from "./components/HistoryCards";
@@ -774,28 +775,35 @@ export function App() {
         <nav aria-label="主导航">
           <button
             className={`nav-item${view === "overview" ? " active" : ""}`}
+            aria-label="消费概览"
+            aria-current={view === "overview" ? "page" : undefined}
             disabled={saving}
             onClick={() => void navigate("overview")}
           >
-            <span>◴</span>消费概览
+            <NavIcon name="overview" />
+            <span className="nav-text">消费概览</span>
           </button>
           <button
             className={`nav-item${view === "bills" ? " active" : ""}`}
             aria-label="账单核对"
+            aria-current={view === "bills" ? "page" : undefined}
             disabled={saving}
             onClick={() => void navigate("bills")}
           >
-            <span>▤</span>
-            <div className="nav-text">账单核对</div>
+            <NavIcon name="bills" />
+            <span className="nav-text">账单核对</span>
             <small>{summary ? count(summary.total) : "—"}</small>
           </button>
           <div className="nav-divider" />
           <button
             className={`nav-item${view === "history" ? " active" : ""}`}
+            aria-label="修改记录"
+            aria-current={view === "history" ? "page" : undefined}
             disabled={saving}
             onClick={() => void navigate("history")}
           >
-            <span>↶</span>修改记录
+            <NavIcon name="history" />
+            <span className="nav-text">修改记录</span>
           </button>
         </nav>
       </aside>
